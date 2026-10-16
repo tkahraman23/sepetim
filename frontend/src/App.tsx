@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import './App.css'
+import CategoryFilter from './components/CategoryFilter.tsx'
 
 type Product = {
   id: number
@@ -28,6 +29,7 @@ const currency = new Intl.NumberFormat('tr-TR', {
 function App() {
   const [state, setState] = useState<CatalogState>({ status: 'loading' })
   const [retryCount, setRetryCount] = useState(0)
+  const [selectedCategoryId, setSelectedCategoryId] = useState<number | null>(null)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -35,8 +37,12 @@ function App() {
     async function loadProducts() {
       setState({ status: 'loading' })
 
+      const url = selectedCategoryId === null
+        ? '/api/products'
+        : `/api/products?categoryId=${selectedCategoryId}`
+
       try {
-        const response = await fetch('/api/products', {
+        const response = await fetch(url, {
           signal: controller.signal,
         })
 
@@ -59,7 +65,7 @@ function App() {
     void loadProducts()
 
     return () => controller.abort()
-  }, [retryCount])
+  }, [retryCount, selectedCategoryId])
 
   return (
     <main className="catalog">
@@ -67,6 +73,11 @@ function App() {
         <h1>Sepetim</h1>
         <p>Market ürünleri</p>
       </header>
+
+      <CategoryFilter
+        selectedCategoryId={selectedCategoryId}
+        onSelect={setSelectedCategoryId}
+      />
 
       {state.status === 'loading' && (
         <p className="message" role="status">

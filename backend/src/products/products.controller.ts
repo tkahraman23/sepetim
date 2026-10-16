@@ -1,4 +1,11 @@
-import { Controller, Get, Inject } from '@nestjs/common';
+import {
+  BadRequestException,
+  Controller,
+  Get,
+  Inject,
+  ParseIntPipe,
+  Query,
+} from '@nestjs/common';
 import { ProductsService } from './products.service.js';
 
 @Controller('products')
@@ -9,7 +16,19 @@ export class ProductsController {
   ) {}
 
   @Get()
-  findAll() {
-    return this.productsService.findAll();
+  findAll(
+    @Query('categoryId', new ParseIntPipe({ optional: true }))
+    categoryId?: number,
+  ) {
+    if (
+      categoryId !== undefined &&
+      (categoryId < 1 || categoryId > 2_147_483_647)
+    ) {
+      throw new BadRequestException(
+        'categoryId, 1 ile 2147483647 arasında olmalı.',
+      );
+    }
+
+    return this.productsService.findAll(categoryId);
   }
 }

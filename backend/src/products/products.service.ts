@@ -5,9 +5,12 @@ import { PrismaService } from '../prisma/prisma.service.js';
 export class ProductsService {
   constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
 
-  findAll() {
+  findAll(categoryId?: number) {
     return this.prisma.product.findMany({
-      where: { isActive: true },
+      where: {
+        isActive: true,
+        ...(categoryId !== undefined ? { categoryId } : {}),
+      },
       orderBy: { id: 'asc' },
       select: {
         id: true,

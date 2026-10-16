@@ -119,6 +119,89 @@ describe('Products (e2e)', () => {
     ]);
   });
 
+  it('/products (GET) - filters active products by category, including zero stock', async () => {
+    const dairy = await prisma.category.create({
+      data: {
+        name: 'Süt Ürünleri',
+        slug: 'sut-urunleri',
+      },
+    });
+
+    const produce = await prisma.category.create({
+      data: {
+        name: 'Meyve ve Sebze',
+        slug: 'meyve-ve-sebze',
+      },
+    });
+
+    const visibleProduct = await prisma.product.create({
+      data: {
+        name: 'Stoksuz Süt',
+        slug: 'stoksuz-sut',
+        price: '49.90',
+        stock: 0,
+        isActive: true,
+        categoryId: dairy.id,
+      },
+    });
+
+    await prisma.product.createMany({
+      data: [
+        {
+          name: 'Pasif Yoğurt',
+          slug: 'pasif-yogurt',
+          price: '89.90',
+          stock: 10,
+          isActive: false,
+          categoryId: dairy.id,
+        },
+        {
+          name: 'Elma',
+          slug: 'elma',
+          price: '39.90',
+          stock: 20,
+          isActive: true,
+          categoryId: produce.id,
+        },
+      ],
+    });
+
+    const response = await request(app.getHttpServer())
+      .get('/products')
+      .query({ categoryId: dairy.id })
+      .expect(200);
+
+    expect(response.body).toEqual([
+      expect.objectContaining({
+        id: visibleProduct.id,
+        stock: 0,
+        category: {
+          id: dairy.id,
+          name: 'Süt Ürünleri',
+          slug: 'sut-urunleri',
+        },
+      }),
+    ]);
+  });
+
+  it('/products (GET) - returns an empty list for an unknown category', async () => {
+    await request(app.getHttpServer())
+      .get('/products')
+      .query({ categoryId: 2_147_483_647 })
+      .expect(200)
+      .expect([]);
+  });
+
+  it.each(['abc', '0', '-1', '1.5', '', '2147483648'])(
+    '/products (GET) - rejects invalid categoryId "%s"',
+    async (categoryId) => {
+      await request(app.getHttpServer())
+        .get('/products')
+        .query({ categoryId })
+        .expect(400);
+    },
+  );
+
   afterEach(async () => {
     try {
       if (prisma) {
