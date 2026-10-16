@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 @Injectable()
@@ -24,5 +24,32 @@ export class ProductsService {
         },
       },
     });
+  }
+
+  async findOne(slug: string) {
+    const product = await this.prisma.product.findFirst({
+      where: {
+        slug,
+        isActive: true,
+      },
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        description: true,
+        price: true,
+        stock: true,
+        imageUrl: true,
+        category: {
+          select: { id: true, name: true, slug: true },
+        },
+      },
+    });
+
+    if (!product) {
+      throw new NotFoundException('Ürün bulunamadı.');
+    }
+
+    return product;
   }
 }

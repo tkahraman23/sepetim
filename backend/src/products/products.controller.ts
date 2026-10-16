@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   Inject,
+  Param,
   ParseIntPipe,
   Query,
 } from '@nestjs/common';
@@ -30,5 +31,10 @@ export class ProductsController {
     }
 
     return this.productsService.findAll(categoryId);
+  }
+
+  @Get(':slug')
+  findOne(@Param('slug') slug: string) {
+    return this.productsService.findOne(slug);
   }
 }

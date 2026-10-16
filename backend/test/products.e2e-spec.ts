@@ -202,6 +202,75 @@ describe('Products (e2e)', () => {
     },
   );
 
+  it('/products/:slug (GET) - returns an active product with its details, including zero stock', async () => {
+    const category = await prisma.category.create({
+      data: {
+        name: 'Süt Ürünleri',
+        slug: 'sut-urunleri',
+      },
+    });
+
+    const product = await prisma.product.create({
+      data: {
+        name: 'Detay Süt 1 L',
+        slug: 'detay-sut-1-l',
+        description: 'Pastörize tam yağlı süt.',
+        price: '49.90',
+        stock: 0,
+        isActive: true,
+        categoryId: category.id,
+      },
+    });
+
+    await request(app.getHttpServer())
+      .get(`/products/${product.slug}`)
+      .expect(200)
+      .expect({
+        id: product.id,
+        name: 'Detay Süt 1 L',
+        slug: 'detay-sut-1-l',
+        description: 'Pastörize tam yağlı süt.',
+        price: '49.9',
+        stock: 0,
+        imageUrl: null,
+        category: {
+          id: category.id,
+          name: 'Süt Ürünleri',
+          slug: 'sut-urunleri',
+        },
+      });
+  });
+
+  it('/products/:slug (GET) - returns 404 for an unknown product', async () => {
+    await request(app.getHttpServer())
+      .get('/products/olmayan-urun')
+      .expect(404);
+  });
+
+  it('/products/:slug (GET) - returns 404 for an inactive product', async () => {
+    const category = await prisma.category.create({
+      data: {
+        name: 'Süt Ürünleri',
+        slug: 'sut-urunleri',
+      },
+    });
+
+    const product = await prisma.product.create({
+      data: {
+        name: 'Pasif Detay Süt',
+        slug: 'pasif-detay-sut',
+        price: '49.90',
+        stock: 10,
+        isActive: false,
+        categoryId: category.id,
+      },
+    });
+
+    await request(app.getHttpServer())
+      .get(`/products/${product.slug}`)
+      .expect(404);
+  });
+
   afterEach(async () => {
     try {
       if (prisma) {

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import './App.css'
 import CategoryFilter from './components/CategoryFilter.tsx'
+import ProductDetailDialog from './components/ProductDetailDialog.tsx'
 
 type Product = {
   id: number
@@ -30,6 +31,7 @@ function App() {
   const [state, setState] = useState<CatalogState>({ status: 'loading' })
   const [retryCount, setRetryCount] = useState(0)
   const [selectedCategoryId, setSelectedCategoryId] = useState<number | null>(null)
+  const [selectedProductSlug, setSelectedProductSlug] = useState<string | null>(null)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -125,11 +127,24 @@ function App() {
                 <p className={product.stock > 0 ? 'in-stock' : 'out-of-stock'}>
                   {product.stock > 0 ? 'Stokta' : 'Tükendi'}
                 </p>
+                <button
+  type="button"
+  className="detail-button"
+  onClick={() => setSelectedProductSlug(product.slug)}
+>
+  Ürünü incele
+</button>
               </article>
             ))}
           </section>
         )
       )}
+      {selectedProductSlug !== null && (
+  <ProductDetailDialog
+    slug={selectedProductSlug}
+    onClose={() => setSelectedProductSlug(null)}
+  />
+)}
     </main>
   )
 }
