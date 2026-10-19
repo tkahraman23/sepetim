@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import { formatCents, priceInCents } from '../cart.ts'
+import type { CartProduct } from '../cart.ts'
 
 type ProductDetail = {
   id: number
@@ -18,6 +20,11 @@ type ProductDetail = {
 type Props = {
   slug: string
   onClose: () => void
+  cartReady: boolean
+  cartQuantity: number
+  onAdd: (product: CartProduct) => void
+  onProductLoaded: (product: ProductDetail) => void
+  onProductUnavailable: (slug: string) => void
 }
 
 type DetailState =
@@ -26,12 +33,15 @@ type DetailState =
   | { status: 'error' }
   | { status: 'success'; product: ProductDetail }
 
-const currency = new Intl.NumberFormat('tr-TR', {
-  style: 'currency',
-  currency: 'TRY',
-})
-
-function ProductDetailDialog({ slug, onClose }: Props) {
+function ProductDetailDialog({
+  slug,
+  onClose,
+  cartReady,
+  cartQuantity,
+  onAdd,
+  onProductLoaded,
+  onProductUnavailable,
+}: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const [state, setState] = useState<DetailState>({ status: 'loading' })
   const [retryCount, setRetryCount] = useState(0)
@@ -60,6 +70,7 @@ function ProductDetailDialog({ slug, onClose }: Props) {
         if (controller.signal.aborted) return
 
         if (response.status === 404) {
+          onProductUnavailable(slug)
           setState({ status: 'not-found' })
           return
         }
@@ -71,6 +82,7 @@ function ProductDetailDialog({ slug, onClose }: Props) {
         const product: ProductDetail = await response.json()
 
         if (!controller.signal.aborted) {
+          onProductLoaded(product)
           setState({ status: 'success', product })
         }
       } catch {
@@ -83,7 +95,7 @@ function ProductDetailDialog({ slug, onClose }: Props) {
     void loadProduct()
 
     return () => controller.abort()
-  }, [slug, retryCount])
+  }, [slug, retryCount, onProductLoaded, onProductUnavailable])
 
   function closeDialog() {
     dialogRef.current?.close()
@@ -148,11 +160,26 @@ function ProductDetailDialog({ slug, onClose }: Props) {
               'Bu ürün için henüz açıklama bulunmuyor.'}
           </p>
           <p className="price">
-            {currency.format(Number(state.product.price))}
+            {formatCents(priceInCents(state.product.price))}
           </p>
           <p className={state.product.stock > 0 ? 'in-stock' : 'out-of-stock'}>
             {state.product.stock > 0 ? 'Stokta' : 'Tükendi'}
           </p>
+          <button
+            type="button"
+            className="detail-button"
+            disabled={!cartReady || cartQuantity >= state.product.stock}
+            onClick={() => onAdd(state.product)}
+          >
+            {state.product.stock === 0
+              ? 'Tükendi'
+              : cartQuantity >= state.product.stock
+                ? 'Stok sınırına ulaşıldı'
+                : 'Sepete ekle'}
+          </button>
+          {cartQuantity > 0 && (
+            <p role="status">Sepetinde {cartQuantity} adet var.</p>
+          )}
         </div>
       )}
     </dialog>
