@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import './App.css'
 import CategoryFilter from './components/CategoryFilter.tsx'
 import ProductDetailDialog from './components/ProductDetailDialog.tsx'
+import ProductSearch from './components/ProductSearch.tsx'
 
 type Product = {
   id: number
@@ -32,6 +33,7 @@ function App() {
   const [retryCount, setRetryCount] = useState(0)
   const [selectedCategoryId, setSelectedCategoryId] = useState<number | null>(null)
   const [selectedProductSlug, setSelectedProductSlug] = useState<string | null>(null)
+  const [searchTerm, setSearchTerm] = useState('')
 
   useEffect(() => {
     const controller = new AbortController()
@@ -39,10 +41,18 @@ function App() {
     async function loadProducts() {
       setState({ status: 'loading' })
 
-      const url = selectedCategoryId === null
-        ? '/api/products'
-        : `/api/products?categoryId=${selectedCategoryId}`
+      const params = new URLSearchParams()
 
+if (selectedCategoryId !== null) {
+  params.set('categoryId', String(selectedCategoryId))
+}
+
+if (searchTerm) {
+  params.set('q', searchTerm)
+}
+
+const query = params.toString()
+const url = query ? `/api/products?${query}` : '/api/products'
       try {
         const response = await fetch(url, {
           signal: controller.signal,
@@ -67,15 +77,19 @@ function App() {
     void loadProducts()
 
     return () => controller.abort()
-  }, [retryCount, selectedCategoryId])
-
+}, [retryCount, selectedCategoryId, searchTerm])
   return (
     <main className="catalog">
       <header className="catalog-header">
         <h1>Sepetim</h1>
         <p>Market ürünleri</p>
       </header>
-
+    <ProductSearch
+  onSearch={(value) => {
+    setSearchTerm(value)
+    setRetryCount((count) => count + 1)
+  }}
+/>
       <CategoryFilter
         selectedCategoryId={selectedCategoryId}
         onSelect={setSelectedCategoryId}
@@ -83,8 +97,10 @@ function App() {
 
       {state.status === 'loading' && (
         <p className="message" role="status">
-          Ürünler yükleniyor…
-        </p>
+  {searchTerm || selectedCategoryId !== null
+    ? 'Seçtiğin filtrelere uygun ürün bulunamadı.'
+    : 'Henüz listelenecek ürün yok.'}
+</p>
       )}
 
       {state.status === 'error' && (

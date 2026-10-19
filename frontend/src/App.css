@@ -163,3 +163,45 @@
   white-space: pre-wrap;
   line-height: 1.6;
 }
+
+.product-search {
+  margin-bottom: 24px;
+}
+
+.product-search label {
+  display: block;
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+
+.search-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.search-controls input {
+  flex: 1 1 220px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid #d8d2e8;
+  border-radius: 8px;
+  background: white;
+  color: inherit;
+  font: inherit;
+}
+
+.search-clear {
+  padding: 10px 16px;
+  border: 1px solid #d8d2e8;
+  border-radius: 8px;
+  background: white;
+  color: #6035b5;
+  cursor: pointer;
+}
+
+.search-controls input:focus-visible,
+.search-clear:focus-visible {
+  outline: 3px solid #202333;
+  outline-offset: 3px;
+}

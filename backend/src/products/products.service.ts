@@ -5,11 +5,21 @@ import { PrismaService } from '../prisma/prisma.service.js';
 export class ProductsService {
   constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
 
-  findAll(categoryId?: number) {
+  findAll(categoryId?: number, search?: string) {
+    const escapedSearch = search?.replace(/[\\%_]/g, '\\$&');
+
     return this.prisma.product.findMany({
       where: {
         isActive: true,
         ...(categoryId !== undefined ? { categoryId } : {}),
+        ...(escapedSearch
+          ? {
+              name: {
+                contains: escapedSearch,
+                mode: 'insensitive' as const,
+              },
+            }
+          : {}),
       },
       orderBy: { id: 'asc' },
       select: {

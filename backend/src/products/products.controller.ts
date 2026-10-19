@@ -20,6 +20,7 @@ export class ProductsController {
   findAll(
     @Query('categoryId', new ParseIntPipe({ optional: true }))
     categoryId?: number,
+    @Query('q') q?: unknown,
   ) {
     if (
       categoryId !== undefined &&
@@ -30,7 +31,17 @@ export class ProductsController {
       );
     }
 
-    return this.productsService.findAll(categoryId);
+    if (q !== undefined && typeof q !== 'string') {
+      throw new BadRequestException('q bir metin olmalı.');
+    }
+
+    const search = typeof q === 'string' ? q.trim() : undefined;
+
+    if (search !== undefined && search.length > 100) {
+      throw new BadRequestException('Arama en fazla 100 karakter olabilir.');
+    }
+
+    return this.productsService.findAll(categoryId, search);
   }
 
   @Get(':slug')

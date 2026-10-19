@@ -271,6 +271,152 @@ describe('Products (e2e)', () => {
       .expect(404);
   });
 
+  describe('Product search', () => {
+    let dairyId: number;
+
+    beforeEach(async () => {
+      const dairy = await prisma.category.create({
+        data: { name: 'Süt Ürünleri', slug: 'sut-urunleri' },
+      });
+
+      const other = await prisma.category.create({
+        data: { name: 'Diğer', slug: 'diger' },
+      });
+
+      dairyId = dairy.id;
+
+      await prisma.product.createMany({
+        data: [
+          {
+            name: 'Tam Yağlı Süt',
+            slug: 'sut',
+            categoryId: dairy.id,
+            stock: 0,
+          },
+          {
+            name: 'Badem Sütü',
+            slug: 'badem-sutu',
+            categoryId: other.id,
+          },
+          {
+            name: 'Yoğurt',
+            slug: 'yogurt',
+            categoryId: dairy.id,
+          },
+          {
+            name: 'Pasif Süt',
+            slug: 'pasif-sut',
+            categoryId: dairy.id,
+            isActive: false,
+          },
+          {
+            name: '%3 Yağlı',
+            slug: 'yuzde',
+            categoryId: dairy.id,
+          },
+          {
+            name: 'Özel_Paket',
+            slug: 'alt-cizgi',
+            categoryId: dairy.id,
+          },
+          {
+            name: 'Paket\\Kutu',
+            slug: 'ters-egik',
+            categoryId: dairy.id,
+          },
+        ].map((product) => ({
+          price: '49.90',
+          stock: 10,
+          ...product,
+        })),
+      });
+    });
+
+    it('searches names and combines search with category filtering', async () => {
+      const response = await request(app.getHttpServer())
+        .get('/products')
+        .query({ q: '  SÜT  ' })
+        .expect(200);
+
+      expect(response.body).toEqual([
+        expect.objectContaining({ slug: 'sut', stock: 0 }),
+        expect.objectContaining({ slug: 'badem-sutu' }),
+      ]);
+
+      const filtered = await request(app.getHttpServer())
+        .get('/products')
+        .query({ q: 'SÜT', categoryId: dairyId })
+        .expect(200);
+
+      expect(filtered.body).toEqual([
+        expect.objectContaining({ slug: 'sut', stock: 0 }),
+      ]);
+    });
+
+    it.each(['', '   '])(
+      'returns all active products for blank search "%s"',
+      async (q) => {
+        const response = await request(app.getHttpServer())
+          .get('/products')
+          .query({ q })
+          .expect(200);
+
+        expect(response.body).toEqual(
+          [
+            'sut',
+            'badem-sutu',
+            'yogurt',
+            'yuzde',
+            'alt-cizgi',
+            'ters-egik',
+          ].map((slug) => expect.objectContaining({ slug })),
+        );
+      },
+    );
+
+    it('returns an empty list when nothing matches', async () => {
+      await request(app.getHttpServer())
+        .get('/products')
+        .query({ q: 'bulunmayan' })
+        .expect(200)
+        .expect([]);
+    });
+
+    it('accepts a search of exactly 100 characters', async () => {
+      await request(app.getHttpServer())
+        .get('/products')
+        .query({ q: 'x'.repeat(100) })
+        .expect(200)
+        .expect([]);
+    });
+
+    it('rejects searches longer than 100 characters', async () => {
+      await request(app.getHttpServer())
+        .get('/products')
+        .query({ q: 'x'.repeat(101) })
+        .expect(400);
+    });
+
+    it('rejects repeated search parameters', async () => {
+      await request(app.getHttpServer())
+        .get('/products?q=sut&q=yogurt')
+        .expect(400);
+    });
+
+    it.each([
+      ['%', 'yuzde'],
+      ['_', 'alt-cizgi'],
+      ['\\', 'ters-egik'],
+    ])('searches for literal character "%s"', async (q, slug) => {
+      const response = await request(app.getHttpServer())
+        .get('/products')
+        .query({ q })
+        .expect(200);
+
+      expect(response.body).toEqual([expect.objectContaining({ slug })]);
+    });
+  });
+
   afterEach(async () => {
     try {
       if (prisma) {
