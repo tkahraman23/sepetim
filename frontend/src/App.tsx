@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import './App.css'
 import { formatCents, priceInCents } from './cart.ts'
+import AccountPanel from './components/AccountPanel.tsx'
 import CartPanel from './components/CartPanel.tsx'
 import CategoryFilter from './components/CategoryFilter.tsx'
 import ProductDetailDialog from './components/ProductDetailDialog.tsx'
@@ -101,6 +102,8 @@ function App() {
           Sepetin ({cart.totalQuantity})
         </a>
       </header>
+
+      <AccountPanel />
 
       <div className="catalog-layout">
         <section className="catalog-products" aria-label="Ürün kataloğu">
