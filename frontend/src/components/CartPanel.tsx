@@ -9,9 +9,13 @@ type Props = {
   totalCents: bigint
   storageUnavailable: boolean
   stockAdjusted: boolean
+  locked?: boolean
   onChangeQuantity: (productId: number, change: -1 | 1) => void
   onRemove: (productId: number) => void
   onRetry: () => void
+  onCheckout: () => void
+  checkoutDisabled: boolean
+  checkoutHint: string
 }
 
 function CartPanel({
@@ -21,9 +25,13 @@ function CartPanel({
   totalCents,
   storageUnavailable,
   stockAdjusted,
+  locked = false,
   onChangeQuantity,
   onRemove,
   onRetry,
+  onCheckout,
+  checkoutDisabled,
+  checkoutHint,
 }: Props) {
   return (
     <aside className="cart-panel" aria-labelledby="cart-title">
@@ -47,12 +55,15 @@ function CartPanel({
         <>
           {stockAdjusted && (
             <p className="cart-note" role="status">
-              Sepetindeki adetler ve ürünler güncel stok durumuna göre düzenlendi.
+              Sepetindeki adetler ve ürünler güncel stok durumuna göre
+              düzenlendi.
             </p>
           )}
 
           {items.length === 0 ? (
-            <p className="cart-note">Sepetin boş. Ürün ekleyerek başlayabilirsin.</p>
+            <p className="cart-note">
+              Sepetin boş. Ürün ekleyerek başlayabilirsin.
+            </p>
           ) : (
             <ul className="cart-items">
               {items.map(({ product, quantity }) => (
@@ -62,14 +73,21 @@ function CartPanel({
                     Birim fiyat: {formatCents(priceInCents(product.price))}
                   </p>
                   <p className="cart-line-total">
-                    {formatCents(priceInCents(product.price) * BigInt(quantity))}
+                    {formatCents(
+                      priceInCents(product.price) * BigInt(quantity),
+                    )}
                   </p>
 
                   <div className="cart-item-actions">
-                    <div className="quantity-control" role="group" aria-label={`${product.name} adedi`}>
+                    <div
+                      className="quantity-control"
+                      role="group"
+                      aria-label={`${product.name} adedi`}
+                    >
                       <button
                         type="button"
                         aria-label={`${product.name} bir adet azalt`}
+                        disabled={locked}
                         onClick={() => onChangeQuantity(product.id, -1)}
                       >
                         −
@@ -78,7 +96,7 @@ function CartPanel({
                       <button
                         type="button"
                         aria-label={`${product.name} bir adet artır`}
-                        disabled={quantity >= product.stock}
+                        disabled={locked || quantity >= product.stock}
                         onClick={() => onChangeQuantity(product.id, 1)}
                       >
                         +
@@ -88,6 +106,7 @@ function CartPanel({
                       type="button"
                       className="cart-remove"
                       aria-label={`${product.name} sepetten çıkar`}
+                      disabled={locked}
                       onClick={() => onRemove(product.id)}
                     >
                       Kaldır
@@ -102,12 +121,23 @@ function CartPanel({
             <span>Toplam</span>
             <strong>{formatCents(totalCents)}</strong>
           </p>
+          <button
+            type="button"
+            className="detail-button checkout-cart-cta"
+            disabled={checkoutDisabled}
+            aria-haspopup="dialog"
+            onClick={onCheckout}
+          >
+            Ödemeye geç
+          </button>
+          <p className="cart-note checkout-cart-hint">{checkoutHint}</p>
         </>
       )}
 
       {storageUnavailable && (
         <p className="cart-note" role="alert">
-          Sepetin kaydedilirken bir sorun oluştu. Sayfa yenilenirse son değişikliklerin korunamayabilir.
+          Sepetin kaydedilirken bir sorun oluştu. Sayfa yenilenirse son
+          değişikliklerin korunamayabilir.
         </p>
       )}
     </aside>
