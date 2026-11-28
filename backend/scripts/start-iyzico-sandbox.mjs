@@ -1,24 +1,30 @@
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
 import {
   access,
+  mkdir,
   open,
   readFile,
   rename,
+  stat,
   unlink,
   writeFile,
 } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { delimiter, dirname, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { parse } from 'dotenv';
 
 const backend = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const cache = resolve(backend, 'node_modules/.cache/sepetim-sandbox');
-const binary = resolve(cache, 'cloudflared-2026.10.3');
+const legacyBinary = resolve(
+  backend,
+  'node_modules/.cache/sepetim-sandbox/cloudflared-2026.10.3',
+);
+const stateDir = resolve(backend, '.sandbox-runtime');
 const envPath = resolve(backend, '.env');
-const runtimePath = resolve(cache, 'runtime.json');
+const runtimePath = resolve(stateDir, 'runtime.json');
 const setting =
   /^(?:export[ \t]+)?IYZICO_SANDBOX_CALLBACK_BASE_URL[ \t]*=[^\r\n]*/mu;
 const hostnamePattern = /https:\/\/[a-z0-9-]+\.trycloudflare\.com\b/u;
@@ -30,8 +36,29 @@ delete childEnv.DATABASE_URL;
 delete childEnv.IYZICO_SANDBOX_API_KEY;
 delete childEnv.IYZICO_SANDBOX_SECRET_KEY;
 
+async function findCloudflared() {
+  const candidates = (process.env.PATH ?? '')
+    .split(delimiter)
+    .filter(Boolean)
+    .map((directory) => resolve(backend, directory, 'cloudflared'));
+
+  for (const candidate of [...candidates, legacyBinary]) {
+    try {
+      if (!(await stat(candidate)).isFile()) continue;
+      await access(candidate, constants.X_OK);
+      return candidate;
+    } catch (error) {
+      if (!['ENOENT', 'ENOTDIR', 'EACCES'].includes(error.code)) throw error;
+    }
+  }
+
+  throw new Error(
+    'cloudflared bulunamadı. Resmî Linux sürümünü WSL PATH üzerinde kur: https://developers.cloudflare.com/tunnel/downloads/',
+  );
+}
+
 async function launch(command, args, logName) {
-  const logPath = resolve(cache, logName);
+  const logPath = resolve(stateDir, logName);
   const log = await open(logPath, 'w', 0o600);
   try {
     const child = spawn(command, args, {
@@ -119,16 +146,13 @@ try {
     throw new Error(
       'Önce npm run setup:iyzico-sandbox ile Sandbox anahtarlarını kaydet.',
     );
-  await access(binary).catch(() => {
-    throw new Error(
-      'Yerel cloudflared aracı bulunamadı. Sandbox kurulum kılavuzundaki yolu kontrol et.',
-    );
-  });
+  const binary = await findCloudflared();
   if (await ready(proxyAddress))
     throw new Error(
       'Yerel callback aracı zaten çalışıyor. Yenilemek için önce npm run sandbox:stop çalıştır.',
     );
 
+  await mkdir(stateDir, { recursive: true, mode: 0o700 });
   const proxy = await launch(
     process.execPath,
     ['scripts/iyzico-callback-proxy.mjs'],
@@ -179,6 +203,7 @@ try {
     JSON.stringify({
       proxyPid: proxy.child.pid,
       tunnelPid: tunnel.child.pid,
+      tunnelBinary: binary,
       callbackBaseUrl: address,
     }),
   );

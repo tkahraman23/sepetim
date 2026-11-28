@@ -24,17 +24,19 @@ Backend'in yeni ayarları okuması için yeniden başlatılması gerekir.
 
 Callback aracı yalnız 127.0.0.1:4319 üzerinde dinler. Yalnız POST /payments/iyzico/callback/<UUID v4> isteğini 127.0.0.1:3000 adresine iletir. Diğer yollar, yöntemler, query/encoded alias'lar engellenir. Gövde 8 KiB, istek süresi 10 saniye ile sınırlıdır; cookie veya Authorization aktarılmaz.
 
+WSL içinde [Cloudflare’ın resmî Linux sürümünü](https://developers.cloudflare.com/tunnel/downloads/) kur ve `command -v cloudflared` ile PATH üzerinde olduğunu doğrula. Bu kurulum `npm ci` sonrasında korunur. Betik önce PATH üzerindeki aracı arar, ardından varsa eski proje önbelleğindeki kopyayı dener.
+
 Yerel WSL terminalinde kısıtlı aracı ve Quick Tunnel bağlantısını birlikte aç:
 
     npm run sandbox:start
 
 Komut, daha önce kurulmuş resmî cloudflared aracıyla bağlantıyı açar ve dışarıdan doğrulanan yeni HTTPS adresini yerel `backend/.env` dosyasına yazar. Ardından backend’i yeniden başlat. Quick Tunnel kapanınca adres geçersiz olur. Eski ödeme sayfaları önceki adrese bağlıdır. Bu siparişlerin sonucunu Sepetim’de mevcut sipariş üzerinden kontrol et.
 
-Asistanın başlattığı geçici bağlantıyı kapatmak için:
+Geçici bağlantıyı kapatmak için:
 
     npm run sandbox:stop
 
-Bu komut yalnız runtime.json içindeki, komut satırı ve çalışma klasörü doğrulanan callback/tünel süreçlerini durdurur. Backend veya frontend'i durdurmaz. Yerel anahtarları korur; aynı geçici callback adresini temizler. Sonrasında backend yeniden başlatılmalıdır.
+Çalışma kaydı ve günlükler Git’e eklenmeyen `backend/.sandbox-runtime/` dizininde tutulur. Böylece `npm ci` sonrasında da geçici bağlantı durdurulabilir. Bu komut yalnız runtime.json içindeki, komut satırı ve çalışma klasörü doğrulanan callback/tünel süreçlerini durdurur. Backend veya frontend'i durdurmaz. Yerel anahtarları korur; aynı geçici callback adresini temizler. Sonrasında backend yeniden başlatılmalıdır.
 
 ## Test ödeme
 
