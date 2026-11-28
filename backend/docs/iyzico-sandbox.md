@@ -6,9 +6,9 @@ Sepetim, gerçek iyzico test API'si ve barındırılan Checkout Form kullanır. 
 
 Sandbox hesabı: https://sandbox-merchant.iyzipay.com/auth/register
 
-Ayarlar > Firma Ayarları > API Anahtarları bölümündeki test anahtarlarını terminalde gizli girişle kaydet:
+Ayarlar > Firma Ayarları > API Anahtarları bölümündeki test anahtarlarını depo kökünden aşağıdaki komutla gizli giriş yaparak kaydet:
 
-    cd /home/tarik_kahraman/projects/sepetim/backend
+    cd backend
     npm run setup:iyzico-sandbox
 
 Anahtarlar yalnız gitignore kapsamındaki backend/.env dosyasına yazılır. HTTPS adresi henüz hazır değilse boş bırakılabilir. Değerleri sohbete, frontend'e veya Git'e koyma. .env.example değişken isimlerini belgeler.

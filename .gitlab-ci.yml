@@ -1,0 +1,47 @@
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS'
+      when: never
+    - if: '$CI_COMMIT_BRANCH'
+
+stages:
+  - test
+
+default:
+  image: node:24
+  interruptible: true
+
+backend:
+  stage: test
+  timeout: 15m
+  services:
+    - name: postgres:18
+      alias: postgres
+  variables:
+    POSTGRES_DB: sepetim_test
+    POSTGRES_USER: sepetim
+    POSTGRES_PASSWORD: ci_postgres_only
+    DATABASE_URL: "postgresql://sepetim:ci_postgres_only@postgres:5432/sepetim_test"
+  script:
+    - cd backend
+    - npm ci
+    - npm exec -- prisma generate --config prisma7.config.ts
+    - npm exec -- prisma migrate deploy --config prisma7.config.ts
+    - npm run lint
+    - npm test
+    - |
+      printf 'DATABASE_URL=%s\n' "$DATABASE_URL" > .env.test
+      npm run test:e2e
+    - npm run test:callback-proxy
+    - npm run build
+
+frontend:
+  stage: test
+  timeout: 10m
+  script:
+    - cd frontend
+    - npm ci
+    - npm run lint
+    - npm test
+    - npm run build

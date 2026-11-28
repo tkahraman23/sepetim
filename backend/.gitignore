@@ -11,6 +11,7 @@ node_modules
 /skills-lock.json
 
 .env.test
+!.env.test.example
 
 # Atomic local sandbox credential setup
 .env.iyzico-write

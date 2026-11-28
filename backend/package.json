@@ -19,6 +19,7 @@
     "test:cov": "vitest run --coverage",
     "test:debug": "vitest --inspect-brk --no-file-parallelism",
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts",
+    "db:seed": "node scripts/seed-demo.mjs",
     "create:admin": "npm run build && bash scripts/create-admin.sh",
     "setup:iyzico-sandbox": "node scripts/setup-iyzico-sandbox.mjs",
     "sandbox:start": "node scripts/start-iyzico-sandbox.mjs",

@@ -23,10 +23,10 @@ Frontend istekleri Vite üzerinden `/api` önekiyle gönderir. Oturum cookie'si 
 ## Kendi hesaplarını oluşturma
 
 1. Backend, frontend ve Docker açıkken tarayıcıda **Kayıt ol** ile müşteri hesabını oluştur.
-2. Admin için başka bir e-posta seç ve WSL terminalinde çalıştır:
+2. Admin için başka bir e-posta seç ve WSL terminalinde depo kökünden çalıştır:
 
 ```bash
-cd /home/tarik_kahraman/projects/sepetim/backend
+cd backend
 npm run create:admin
 ```
 
