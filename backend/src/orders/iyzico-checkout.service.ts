@@ -7,14 +7,23 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import type { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { configuredDemoDeliverySchedule } from './demo-delivery.js';
 import { IyzicoClient } from './iyzico.client.js';
-import { readIyzicoConfig } from './iyzico.config.js';
+import {
+  allowsIyzicoReturnOrigin,
+  isIyzicoCallbackReady,
+  readIyzicoConfig,
+  unavailableCallbackMessage,
+} from './iyzico.config.js';
 import { restoreOrderStock } from './orders.stock.js';
 import { toDto } from './orders.view.js';
+
+const initializationGraceMs = 60_000;
 
 const includeOrder = {
   items: { orderBy: { id: 'asc' as const } },
@@ -105,11 +114,18 @@ export class IyzicoCheckoutService {
     const completed = order.status !== 'PENDING_PAYMENT';
     const expired =
       session.expiresAt !== null && session.expiresAt.getTime() <= Date.now();
+    const activeCallback =
+      process.env.IYZICO_SANDBOX_CALLBACK_BASE_URL?.trim().replace(/\/+$/u, '');
+    const callbackChanged =
+      session.status === 'READY' &&
+      session.callbackBaseUrl !== activeCallback &&
+      (session.callbackBaseUrl !== null ||
+        activeCallback?.endsWith('.trycloudflare.com'));
     return {
       orderId: order.id,
       status: completed ? ('COMPLETED' as const) : session.status,
       paymentPageUrl:
-        !completed && !expired && session.status === 'READY'
+        !completed && !expired && !callbackChanged && session.status === 'READY'
           ? session.paymentPageUrl
           : null,
       expiresAt: session.expiresAt?.toISOString() ?? null,
@@ -121,7 +137,9 @@ export class IyzicoCheckoutService {
             ? 'İyzico test ödeme sayfası hazırlanıyor.'
             : expired
               ? 'Ödeme sayfasının süresi dolmuş. Siparişin ödeme sonucunu kontrol etmelisin.'
-              : null,
+              : callbackChanged
+                ? 'Bu ödeme sayfası eski bir dönüş adresine bağlı. Siparişin ödeme sonucunu kontrol et.'
+                : null,
       order: toDto(order),
     };
   }
@@ -199,8 +217,23 @@ export class IyzicoCheckoutService {
     };
   }
 
-  async initialize(userId: number, id: string, key: string, ip: string) {
+  async initialize(
+    userId: number,
+    id: string,
+    key: string,
+    ip: string,
+    origin?: string,
+  ) {
     const config = readIyzicoConfig();
+    const returnOrigin = origin ?? config.appOrigin;
+    if (!allowsIyzicoReturnOrigin(config.appOrigin, returnOrigin))
+      throw new ForbiddenException(
+        'Ödeme bu uygulama adresinden başlatılamaz.',
+      );
+
+    if (!(await isIyzicoCallbackReady(config.callbackBaseUrl)))
+      throw new ServiceUnavailableException(unavailableCallbackMessage);
+
     const claim = await this.prisma.$transaction(
       async (tx) => {
         await this.lockUser(tx, userId, true);
@@ -221,7 +254,12 @@ export class IyzicoCheckoutService {
             'İyzico test ödemesi için tutar sıfırdan büyük olmalı.',
           );
         const session = await tx.iyzicoCheckout.create({
-          data: { orderId: id, idempotencyKey: key },
+          data: {
+            orderId: id,
+            idempotencyKey: key,
+            returnOrigin,
+            callbackBaseUrl: config.callbackBaseUrl,
+          },
         });
         const payload = this.payload(
           order,
@@ -266,6 +304,158 @@ export class IyzicoCheckoutService {
       });
     }
     return this.find(userId, id);
+  }
+
+  async cancel(userId: number, id: string) {
+    return this.resolveCancellation(userId, id, true);
+  }
+
+  async reconcile(id: string) {
+    const order = await this.prisma.order.findUnique({
+      where: { id },
+      select: { userId: true },
+    });
+    if (!order) throw new NotFoundException('Sipariş bulunamadı.');
+    return this.resolveCancellation(order.userId, id, false);
+  }
+
+  private async resolveCancellation(
+    userId: number,
+    id: string,
+    requireCustomer: boolean,
+  ) {
+    const order = await this.prisma.$transaction(async (tx) => {
+      await this.lockUser(tx, userId, requireCustomer);
+      const current = await this.lockOrder(tx, userId, id);
+      if (current.status === 'CANCELLED' || current.status === 'PAYMENT_FAILED')
+        return current;
+      if (current.status !== 'PENDING_PAYMENT' || current.payment)
+        throw new ConflictException('Bu sipariş ödeme beklemiyor.');
+
+      const checkout = current.iyzicoCheckout;
+      if (checkout?.token) return current;
+      if (checkout) {
+        // Fence out an initialization response that arrives after cancellation.
+        const stopped = await tx.iyzicoCheckout.updateMany({
+          where: {
+            id: checkout.id,
+            token: null,
+            paymentPageUrl: null,
+            OR: [
+              { status: 'UNKNOWN' },
+              {
+                status: 'INITIALIZING',
+                createdAt: {
+                  lte: new Date(Date.now() - initializationGraceMs),
+                },
+              },
+            ],
+          },
+          data: { status: 'COMPLETED' },
+        });
+        if (stopped.count !== 1)
+          throw new ConflictException(
+            'Ödeme formu hazırlanıyor veya kontrol bekliyor. Biraz sonra tekrar dene.',
+          );
+      }
+
+      await restoreOrderStock(tx, current.items);
+      return tx.order.update({
+        where: { id },
+        data: { status: 'CANCELLED' },
+        include: includeOrder,
+      });
+    });
+
+    if (order.status !== 'PENDING_PAYMENT') return toDto(order);
+    const checked = await this.verifyStored(order).catch((error: unknown) => {
+      if (
+        error instanceof BadGatewayException ||
+        error instanceof ServiceUnavailableException
+      )
+        throw new ConflictException(
+          'Ödeme sonucu henüz kesinleşmedi. Stok ayrıldı, daha sonra tekrar kontrol et.',
+        );
+      throw error;
+    });
+    if (checked.order.status === 'PENDING_PAYMENT')
+      throw new ConflictException(
+        'Ödeme sonucu henüz kesinleşmedi. Stok ayrıldı, daha sonra tekrar kontrol et.',
+      );
+    return checked.order;
+  }
+
+  async requestRefund(userId: number, id: string) {
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockUser(tx, userId, true);
+      const order = await this.lockOrder(tx, userId, id);
+      if (order.refundRequestedAt) return toDto(order);
+      if (order.status !== 'PAID' || order.payment?.outcome !== 'APPROVED')
+        throw new ConflictException(
+          'Yalnızca ödenmiş siparişler için iade istenebilir.',
+        );
+      const updated = await tx.order.update({
+        where: { id },
+        data: { refundRequestedAt: new Date() },
+        include: includeOrder,
+      });
+      return toDto(updated);
+    });
+  }
+
+  async verifyRefund(id: string) {
+    const order = await this.prisma.order.findUnique({
+      where: { id },
+      include: includeOrder,
+    });
+    if (!order) throw new NotFoundException('Sipariş bulunamadı.');
+    if (order.status === 'REFUNDED') return toDto(order);
+    if (
+      !order.refundRequestedAt ||
+      order.status !== 'PAID' ||
+      order.payment?.outcome !== 'APPROVED'
+    )
+      throw new ConflictException('Bu sipariş için bekleyen iade talebi yok.');
+
+    const payment = order.payment;
+    if (payment.method === 'IYZICO_SANDBOX') {
+      if (!payment.providerPaymentId || !order.iyzicoCheckout)
+        throw new ConflictException(
+          'Siparişe bağlı Sandbox ödeme numarası bulunamadı.',
+        );
+      const confirmed = await this.iyzico.isFullyRefunded({
+        paymentId: payment.providerPaymentId,
+        conversationId: order.iyzicoCheckout.id,
+        amount: payment.amount.toFixed(2),
+        currency: payment.currency,
+      });
+      if (!confirmed)
+        throw new ConflictException(
+          'Sandbox panelinde bu ödemenin tam iadesi henüz doğrulanmadı.',
+        );
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockUser(tx, order.userId, false);
+      const current = await this.lockOrder(tx, order.userId, id);
+      if (current.status === 'REFUNDED') return toDto(current);
+      if (
+        current.status !== 'PAID' ||
+        !current.refundRequestedAt ||
+        current.payment?.id !== payment.id
+      )
+        throw new ConflictException(
+          'İade kaydı değişti. Siparişi yenileyip tekrar dene.',
+        );
+
+      await restoreOrderStock(tx, current.items);
+      const updated = await tx.order.update({
+        where: { id },
+        data: { status: 'REFUNDED', refundedAt: new Date() },
+        include: includeOrder,
+      });
+      return toDto(updated);
+    });
   }
 
   async verify(userId: number, id: string) {
@@ -322,6 +512,7 @@ export class IyzicoCheckoutService {
           (result.paymentStatus === 'SUCCESS' && result.fraudStatus === -1);
         if (!success && !failure) return this.view(order);
         if (failure) await restoreOrderStock(tx, order.items);
+        const processedAt = new Date();
         await tx.payment.create({
           data: {
             orderId: order.id,
@@ -331,6 +522,8 @@ export class IyzicoCheckoutService {
             outcome: success ? 'APPROVED' : 'DECLINED',
             amount: order.totalAmount,
             currency: order.currency,
+            processedAt,
+            ...(success ? configuredDemoDeliverySchedule(processedAt) : {}),
           },
         });
         await tx.iyzicoCheckout.update({
@@ -360,10 +553,15 @@ export class IyzicoCheckoutService {
     } catch {
       // Browser return is not proof of payment; the customer can retry the same server verification.
     }
+    const { appOrigin } = readIyzicoConfig();
+    const returnOrigin =
+      session.returnOrigin &&
+      allowsIyzicoReturnOrigin(appOrigin, session.returnOrigin)
+        ? session.returnOrigin
+        : appOrigin;
+
     return (
-      readIyzicoConfig().appOrigin +
-      '/?paymentOrderId=' +
-      encodeURIComponent(session.orderId)
+      returnOrigin + '/?paymentOrderId=' + encodeURIComponent(session.orderId)
     );
   }
 }

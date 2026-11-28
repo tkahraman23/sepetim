@@ -18,11 +18,36 @@ export type AddressSelection = {
 }
 
 export type OrderItemInput = { productId: number; quantity: number }
-export type OrderPayload = { addressId: number; items: OrderItemInput[] }
+export type OrderPayload = {
+  addressId: number
+  items: OrderItemInput[]
+  cartVersion?: string
+}
 export type OrderAttempt = { key: string; body: OrderPayload }
+export type DemoDelivery = {
+  status: 'PREPARING' | 'OUT_FOR_DELIVERY' | 'DELIVERED'
+  startedAt: string
+  outForDeliveryAt: string
+  deliveredAt: string
+}
+
+export function demoDeliveryLabel(status: DemoDelivery['status']): string {
+  return {
+    PREPARING: 'Hazırlanıyor',
+    OUT_FOR_DELIVERY: 'Yola çıktı',
+    DELIVERED: 'Teslim edildi',
+  }[status]
+}
+
 export type Order = {
   id: string
-  status: 'PENDING_PAYMENT' | 'PAID' | 'PAYMENT_FAILED' | 'CANCELLED'
+  status:
+    'PENDING_PAYMENT' | 'PAID' | 'PAYMENT_FAILED' | 'CANCELLED' | 'REFUNDED'
+  refund?: {
+    status: 'REQUESTED' | 'REFUNDED'
+    requestedAt: string
+    completedAt: string | null
+  }
   currency: 'TRY'
   totalAmount: string
   createdAt: string
@@ -34,6 +59,7 @@ export type Order = {
     currency: 'TRY'
     processedAt: string
   } | null
+  delivery: DemoDelivery | null
   deliveryAddress: DeliveryAddress
   items: {
     productId: number | null
@@ -48,6 +74,7 @@ export type Order = {
 export function orderPayload(
   items: CartItem[],
   addressId: number,
+  cartVersion?: string,
 ): OrderPayload {
   if (!Number.isSafeInteger(addressId) || addressId < 1)
     throw new Error('Bir teslimat adresi seç.')
@@ -69,7 +96,11 @@ export function orderPayload(
     ids.add(product.id)
     return { productId: product.id, quantity }
   })
-  return { addressId, items: snapshot }
+  return {
+    addressId,
+    items: snapshot,
+    ...(cartVersion === undefined ? {} : { cartVersion }),
+  }
 }
 
 export function consumeOrderedItems(
@@ -96,6 +127,7 @@ export function orderStatusLabel(status: Order['status']): string {
     PAID: 'Ödendi',
     PAYMENT_FAILED: 'Ödeme başarısız',
     CANCELLED: 'İptal edildi',
+    REFUNDED: 'İade edildi',
   }[status]
 }
 
@@ -147,7 +179,22 @@ export function parsePendingOrder(raw: string | null): OrderAttempt | null {
     ids.add(item.productId)
     return { productId: item.productId, quantity: item.quantity }
   })
-  return { key: value.key, body: { addressId: value.body.addressId, items } }
+  const cartVersion =
+    'cartVersion' in value.body ? value.body.cartVersion : undefined
+  if (
+    cartVersion !== undefined &&
+    (typeof cartVersion !== 'string' ||
+      !/^(?:0|[1-9]\d{0,18})$/u.test(cartVersion))
+  )
+    throw new Error('Kaydedilmiş sepet sürümü geçersiz.')
+  return {
+    key: value.key,
+    body: {
+      addressId: value.body.addressId,
+      items,
+      ...(cartVersion === undefined ? {} : { cartVersion }),
+    },
+  }
 }
 
 export function restorePendingOrder(userId: number): {
@@ -281,6 +328,7 @@ export function isTerminalOrder(order: Pick<Order, 'status'>): boolean {
   return (
     order.status === 'PAID' ||
     order.status === 'PAYMENT_FAILED' ||
-    order.status === 'CANCELLED'
+    order.status === 'CANCELLED' ||
+    order.status === 'REFUNDED'
   )
 }

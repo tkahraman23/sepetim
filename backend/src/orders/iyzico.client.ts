@@ -1,6 +1,6 @@
 import { BadGatewayException, Injectable } from '@nestjs/common';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { readIyzicoConfig } from './iyzico.config.js';
+import { readIyzicoConfig, readIyzicoCredentials } from './iyzico.config.js';
 import type { IyzicoConfig } from './iyzico.config.js';
 
 export type IyzicoInitializeResult = {
@@ -25,6 +25,7 @@ export type IyzicoRetrieveResult = {
 const apiBase = 'https://sandbox-api.iyzipay.com';
 const initializePath = '/payment/iyzipos/checkoutform/initialize/auth/ecom';
 const retrievePath = '/payment/iyzipos/checkoutform/auth/ecom/detail';
+const reportingPath = '/v2/reporting/payment/details';
 const maxResponseBytes = 1024 * 1024;
 const unavailableMessage =
   'iyzico Sandbox yanıtı doğrulanamadı. Aynı işlemin sonucunu daha sonra kontrol et.';
@@ -134,13 +135,14 @@ async function readResponse(response: Response): Promise<unknown> {
 export class IyzicoClient {
   private async request(
     path: string,
-    payload: Record<string, unknown>,
-    config: IyzicoConfig,
+    payload: Record<string, unknown> | undefined,
+    config: Pick<IyzicoConfig, 'apiKey' | 'secretKey'>,
+    query?: URLSearchParams,
   ): Promise<Record<string, unknown>> {
-    const body = JSON.stringify(payload);
+    const body = payload === undefined ? undefined : JSON.stringify(payload);
     const randomKey = randomBytes(24).toString('hex');
     const signature = createHmac('sha256', config.secretKey)
-      .update(randomKey + path + body, 'utf8')
+      .update(randomKey + path + (body ?? ''), 'utf8')
       .digest('hex');
     const authorization = Buffer.from(
       'apiKey:' +
@@ -154,8 +156,9 @@ export class IyzicoClient {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 10_000);
     try {
-      const response = await fetch(apiBase + path, {
-        method: 'POST',
+      const url = apiBase + path + (query ? '?' + query.toString() : '');
+      const response = await fetch(url, {
+        method: body === undefined ? 'GET' : 'POST',
         headers: {
           Authorization: 'IYZWSv2 ' + authorization,
           'Content-Type': 'application/json',
@@ -208,11 +211,50 @@ export class IyzicoClient {
     }
   }
 
+  async isFullyRefunded(expected: {
+    paymentId: string;
+    conversationId: string;
+    amount: string;
+    currency: string;
+  }): Promise<boolean> {
+    const credentials = readIyzicoCredentials();
+    try {
+      const paymentId = text(expected.paymentId, 100);
+      const result = await this.request(
+        reportingPath,
+        undefined,
+        credentials,
+        new URLSearchParams({ locale: 'tr', paymentId }),
+      );
+      if (!Array.isArray(result.payments) || result.payments.length !== 1)
+        throw new Error('Expected a single payment');
+      const payment: unknown = result.payments[0];
+      if (!record(payment)) throw new Error('Invalid report');
+      const reportedId = payment.paymentId;
+      const id =
+        typeof reportedId === 'number' && Number.isSafeInteger(reportedId)
+          ? String(reportedId)
+          : text(reportedId, 100);
+      if (
+        id !== paymentId ||
+        payment.paymentConversationId !== expected.conversationId ||
+        payment.currency !== expected.currency ||
+        money(payment.paidPrice).fixed !== money(expected.amount).fixed
+      )
+        throw new Error('Refund report does not match this order');
+      return payment.paymentRefundStatus === 'TOTALLY_REFUNDED';
+    } catch {
+      throw new BadGatewayException(
+        'iyzico Sandbox iade kaydı doğrulanamadı. Daha sonra tekrar kontrol et.',
+      );
+    }
+  }
+
   async retrieve(
     token: string,
     conversationId: string,
   ): Promise<IyzicoRetrieveResult> {
-    const config = readIyzicoConfig();
+    const config = readIyzicoCredentials();
     try {
       text(token);
       text(conversationId);

@@ -17,7 +17,12 @@ import type { Response } from 'express';
 import { AuthGuard } from '../auth/auth.guard.js';
 import type { AuthenticatedRequest } from '../auth/auth.types.js';
 import { IyzicoCheckoutService } from './iyzico-checkout.service.js';
-import { sandboxConfiguration } from './iyzico.config.js';
+import {
+  isIyzicoCallbackReady,
+  readIyzicoConfig,
+  sandboxConfiguration,
+  unavailableCallbackMessage,
+} from './iyzico.config.js';
 import {
   parseCallbackToken,
   parseIdempotencyKey,
@@ -41,9 +46,42 @@ export class IyzicoController {
   ) {}
 
   @Get('payments/config')
-  configuration(@Req() request: AuthenticatedRequest) {
+  async configuration(@Req() request: AuthenticatedRequest) {
     customerId(request);
-    return { provider: 'IYZICO_SANDBOX', ...sandboxConfiguration() };
+    const config = sandboxConfiguration();
+    if (
+      config.configured &&
+      !(await isIyzicoCallbackReady(readIyzicoConfig().callbackBaseUrl))
+    ) {
+      return {
+        provider: 'IYZICO_SANDBOX',
+        configured: false,
+        message: unavailableCallbackMessage,
+      };
+    }
+    return { provider: 'IYZICO_SANDBOX', ...config };
+  }
+
+  @Post('orders/:id/cancel')
+  @HttpCode(200)
+  cancel(
+    @Req() request: AuthenticatedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    validateEmptyPaymentBody(body);
+    return this.checkout.cancel(customerId(request), parseOrderId(id));
+  }
+
+  @Post('orders/:id/refund')
+  @HttpCode(200)
+  requestRefund(
+    @Req() request: AuthenticatedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    validateEmptyPaymentBody(body);
+    return this.checkout.requestRefund(customerId(request), parseOrderId(id));
   }
 
   @Get('orders/:id/iyzico-checkout')
@@ -67,6 +105,7 @@ export class IyzicoController {
       parseOrderId(id),
       parseIdempotencyKey(key),
       ip === '::1' ? '127.0.0.1' : ip,
+      request.headers.origin,
     );
   }
 

@@ -10,7 +10,7 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
 IFS= read -r -p 'Ad soyad: ' sepetim_admin_name
 IFS= read -r -p 'E-posta: ' sepetim_admin_email
-IFS= read -r -s -p 'Parola (15–128 karakter): ' sepetim_admin_password
+IFS= read -r -s -p 'Parola (8–128 karakter): ' sepetim_admin_password
 printf '\n'
 IFS= read -r -s -p 'Parola tekrar: ' sepetim_admin_confirmation
 printf '\n'

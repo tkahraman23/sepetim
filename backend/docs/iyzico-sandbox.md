@@ -24,13 +24,11 @@ Backend'in yeni ayarları okuması için yeniden başlatılması gerekir.
 
 Callback aracı yalnız 127.0.0.1:4319 üzerinde dinler. Yalnız POST /payments/iyzico/callback/<UUID v4> isteğini 127.0.0.1:3000 adresine iletir. Diğer yollar, yöntemler, query/encoded alias'lar engellenir. Gövde 8 KiB, istek süresi 10 saniye ile sınırlıdır; cookie veya Authorization aktarılmaz.
 
-    npm run sandbox:callback-proxy
+Yerel WSL terminalinde kısıtlı aracı ve Quick Tunnel bağlantısını birlikte aç:
 
-Ayrı terminalde resmî cloudflared ile yalnız bu port için Quick Tunnel açılır:
+    npm run sandbox:start
 
-    node_modules/.cache/sepetim-sandbox/cloudflared-2026.10.3 tunnel --no-autoupdate --protocol http2 --url http://127.0.0.1:4319
-
-Oluşan https://...trycloudflare.com adresi IYZICO_SANDBOX_CALLBACK_BASE_URL değeridir. İlk yerel kurulumda bu adres otomatik kaydedilmiştir. Quick Tunnel süreçleri durduğunda kapanır ve yeni başlangıçta adres değişir. Geçmiş oturumların callback adresi kendiliğinden değişmez; ödeme sonucu yine sahibine ait verify API'sinden kontrol edilebilir.
+Komut, daha önce kurulmuş resmî cloudflared aracıyla bağlantıyı açar ve dışarıdan doğrulanan yeni HTTPS adresini yerel `backend/.env` dosyasına yazar. Ardından backend’i yeniden başlat. Quick Tunnel kapanınca adres geçersiz olur. Eski ödeme sayfaları önceki adrese bağlıdır. Bu siparişlerin sonucunu Sepetim’de mevcut sipariş üzerinden kontrol et.
 
 Asistanın başlattığı geçici bağlantıyı kapatmak için:
 

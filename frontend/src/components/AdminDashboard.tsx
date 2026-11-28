@@ -1,240 +1,83 @@
-import { useEffect, useRef, useState } from 'react'
-import type { FormEvent, ReactNode } from 'react'
+import { useEffect, useState } from 'react'
+import type { ReactNode } from 'react'
 import { adminCents, adminMoney } from '../admin-money.ts'
 import './AdminDashboard.css'
+import AdminCatalogManager from './AdminCatalogManager.tsx'
+import AdminOrdersPanel from './AdminOrdersPanel.tsx'
+import BrandLogo from './BrandLogo.tsx'
 
-type AdminProduct = {
-  id: number
-  name: string
-  slug: string
-  price: string
-  purchasePrice: string | null
-  stock: number
-  isActive: boolean
-  category: { id: number; name: string; slug: string }
-}
+const REPORT_DAYS = [7, 30, 90] as const
+type ReportDays = (typeof REPORT_DAYS)[number]
 
-type DailySale = {
-  date: string
+type SalesMetrics = {
   revenue: string
-  cost: string
-  grossProfit: string
-  quantity: number
+  knownCost: string
+  knownGrossProfit: string
+  unknownCostRevenue: string
   orderCount: number
+  soldQuantity: number
+  unknownCostQuantity: number
 }
 
-type DemoReport = {
-  isDemo: true
+type DailySale = SalesMetrics & { date: string }
+
+type SalesReportData = {
   currency: 'TRY'
-  period: { from: string; to: string }
-  summary: {
-    revenue: string
-    cost: string
-    grossProfit: string
-    soldQuantity: number
-    orderCount: number
-  }
+  timeZone: 'Europe/Istanbul'
+  period: { days: ReportDays; from: string; to: string }
+  summary: SalesMetrics
   dailySales: DailySale[]
-  recentSales: {
-    id: string
-    date: string
-    customer: string
-    items: {
-      productName: string
-      quantity: number
-      unitPrice: string
-      unitCost: string
-    }[]
-    total: string
-    cost: string
-    grossProfit: string
-  }[]
-  purchases: {
-    id: string
-    date: string
-    supplier: string
-    status: 'DELIVERED' | 'PENDING'
-    items: { productName: string; quantity: number; unitCost: string }[]
-    total: string
-  }[]
 }
 
-type Resource<T> =
-  | { status: 'loading' }
-  | { status: 'success'; data: T }
-  | { status: 'error' }
-  | { status: 'forbidden' }
+type ReportState =
+  | { status: 'loading' | 'error' | 'forbidden' }
+  | { status: 'ready'; data: SalesReportData }
 
-function useAdminResource<T>(url: string) {
-  const [state, setState] = useState<Resource<T>>({ status: 'loading' })
-  const [attempt, setAttempt] = useState(0)
-
-  useEffect(() => {
-    const controller = new AbortController()
-    async function load() {
-      setState({ status: 'loading' })
-      try {
-        const response = await fetch(url, {
-          credentials: 'same-origin',
-          cache: 'no-store',
-          signal: controller.signal,
-        })
-        if (controller.signal.aborted) return
-        if (response.status === 401 || response.status === 403) {
-          setState({ status: 'forbidden' })
-          return
-        }
-        if (!response.ok) throw new Error('Yönetim verileri yüklenemedi.')
-        const data: T = await response.json()
-        if (!controller.signal.aborted) setState({ status: 'success', data })
-      } catch {
-        if (!controller.signal.aborted) setState({ status: 'error' })
-      }
-    }
-    void load()
-    return () => controller.abort()
-  }, [url, attempt])
-
-  return { state, setState, retry: () => setAttempt((value) => value + 1) }
-}
+const dateFormat = new Intl.DateTimeFormat('tr-TR', {
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+  timeZone: 'Europe/Istanbul',
+})
+const axisFormat = new Intl.DateTimeFormat('tr-TR', {
+  day: 'numeric',
+  month: 'short',
+  timeZone: 'Europe/Istanbul',
+})
 
 function dateLabel(value: string, short = false) {
-  const date = /^\d{4}-\d{2}-\d{2}$/u.test(value)
-    ? new Date(`${value}T12:00:00`)
-    : new Date(value)
-  return new Intl.DateTimeFormat(
-    'tr-TR',
-    short
-      ? { day: 'numeric', month: 'short' }
-      : { day: 'numeric', month: 'long', year: 'numeric' },
-  ).format(date)
+  return (short ? axisFormat : dateFormat).format(
+    new Date(`${value}T12:00:00Z`),
+  )
 }
 
 function money(value: string) {
   return adminMoney(adminCents(value))
 }
 
-function LoadMessage({
-  state,
-  retry,
-}: {
-  state: Resource<unknown>
-  retry: () => void
-}) {
-  if (state.status === 'success') return null
-  if (state.status === 'loading')
-    return (
-      <p className="admin-loading" role="status">
-        Veriler yükleniyor…
-      </p>
-    )
-  if (state.status === 'forbidden')
-    return (
-      <p className="account-error" role="alert">
-        Yönetici oturumun geçerli değil. Çıkış yapıp yönetici hesabınla tekrar
-        giriş yap.
-      </p>
-    )
+function hasKnownCost(metrics: SalesMetrics) {
   return (
-    <div className="admin-load-error" role="alert">
-      <p>Veriler yüklenemedi. Sunucu bağlantını kontrol edip tekrar dene.</p>
-      <button className="search-clear" type="button" onClick={retry}>
-        Tekrar dene
-      </button>
-    </div>
+    metrics.soldQuantity === 0 ||
+    metrics.unknownCostQuantity < metrics.soldQuantity
   )
 }
 
-function PurchasePriceEditor({
-  product,
-  onSaved,
-  onDenied,
-}: {
-  product: AdminProduct
-  onSaved: (product: AdminProduct) => void
-  onDenied: () => void
-}) {
-  const [value, setValue] = useState(product.purchasePrice ?? '')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const requestRef = useRef<AbortController | null>(null)
-  useEffect(() => () => requestRef.current?.abort(), [])
+function profitClass(value: string) {
+  const cents = adminCents(value)
+  return cents === 0n
+    ? undefined
+    : cents < 0n
+      ? 'admin-negative'
+      : 'admin-positive'
+}
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (requestRef.current) return
-    const normalized = value
-      .trim()
-      .replace(',', '.')
-      .replace(/^0+(?=\d)/u, '')
-    if (normalized && !/^\d{1,8}(?:\.\d{1,2})?$/u.test(normalized)) {
-      setError('0–99.999.999,99 arasında, en fazla iki ondalıklı tutar gir.')
-      return
-    }
-    const controller = new AbortController()
-    requestRef.current = controller
-    setBusy(true)
-    setError('')
-    try {
-      const response = await fetch(
-        `/api/admin/products/${product.id}/purchase-price`,
-        {
-          method: 'PATCH',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ purchasePrice: normalized || null }),
-          signal: controller.signal,
-        },
-      )
-      if (controller.signal.aborted) return
-      if (response.status === 401 || response.status === 403) {
-        onDenied()
-        return
-      }
-      if (!response.ok) throw new Error('Kaydetme başarısız.')
-      const updated: AdminProduct = await response.json()
-      if (!controller.signal.aborted) onSaved(updated)
-    } catch {
-      if (!controller.signal.aborted)
-        setError('Alış fiyatı kaydedilemedi. Lütfen tekrar dene.')
-    } finally {
-      if (!controller.signal.aborted) {
-        requestRef.current = null
-        setBusy(false)
-      }
-    }
-  }
-
+function SalesAxis({ days }: { days: DailySale[] }) {
   return (
-    <form
-      className="admin-price-form"
-      onSubmit={(event) => {
-        void submit(event)
-      }}
-    >
-      <div>
-        <input
-          aria-label={`${product.name} alış fiyatı`}
-          inputMode="decimal"
-          maxLength={11}
-          value={value}
-          disabled={busy}
-          placeholder="Belirtilmedi"
-          onChange={(event) => {
-            setValue(event.target.value)
-            setError('')
-          }}
-        />
-        <button className="detail-button" type="submit" disabled={busy}>
-          {busy ? 'Kaydediliyor…' : 'Kaydet'}
-        </button>
-      </div>
-      {error && (
-        <p className="account-error" role="alert">
-          {error}
-        </p>
+    <div className="admin-chart-axis" aria-hidden="true">
+      {[days[0], days[Math.floor(days.length / 2)], days.at(-1)].map((day) =>
+        day ? <span key={day.date}>{dateLabel(day.date, true)}</span> : null,
       )}
-    </form>
+    </div>
   )
 }
 
@@ -243,116 +86,145 @@ function SalesCharts({ days }: { days: DailySale[] }) {
     1,
     ...days.flatMap((day) => [
       Number(adminCents(day.revenue)),
-      Number(adminCents(day.cost)),
+      Number(adminCents(day.knownCost)),
     ]),
   )
   const maxProfit = Math.max(
     1,
-    ...days.map((day) => Math.abs(Number(adminCents(day.grossProfit)))),
+    ...days.map((day) => Math.abs(Number(adminCents(day.knownGrossProfit)))),
   )
+  const columns = {
+    gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))`,
+  }
 
   return (
     <>
-      <div className="admin-chart-grid">
+      <div
+        className={`admin-chart-grid${days.length > 7 ? ' admin-chart-grid-wide' : ''}`}
+      >
         <figure className="admin-chart">
-          <figcaption>Günlük satış ve ürün maliyeti</figcaption>
+          <figcaption>Günlük ciro ve bilinen ürün maliyeti</figcaption>
           <p className="admin-chart-legend">
-            <span className="admin-legend-dot revenue" /> Ciro{' '}
-            <span className="admin-legend-dot cost" /> Ürün maliyeti
+            <span className="admin-legend-dot revenue" /> Ciro
+            <span className="admin-legend-dot cost" /> Bilinen maliyet
           </p>
-          <div className="admin-sales-chart" aria-hidden="true">
+          <div className="admin-sales-chart" style={columns} aria-hidden="true">
             {days.map((day) => (
               <div className="admin-chart-day" key={day.date}>
-                <div className="admin-sales-bars">
+                <div
+                  className="admin-sales-bars"
+                  title={
+                    `${dateLabel(day.date)} · Ciro ${money(day.revenue)} · ` +
+                    (hasKnownCost(day)
+                      ? `Bilinen maliyet ${money(day.knownCost)}`
+                      : 'Maliyet bilinmiyor')
+                  }
+                >
                   <span
                     className="revenue"
                     style={{
                       height: `${(Number(adminCents(day.revenue)) / maxSales) * 100}%`,
                     }}
-                    title={`Ciro: ${money(day.revenue)}`}
                   />
-                  <span
-                    className="cost"
-                    style={{
-                      height: `${(Number(adminCents(day.cost)) / maxSales) * 100}%`,
-                    }}
-                    title={`Maliyet: ${money(day.cost)}`}
-                  />
+                  {hasKnownCost(day) && (
+                    <span
+                      className="cost"
+                      style={{
+                        height: `${(Number(adminCents(day.knownCost)) / maxSales) * 100}%`,
+                      }}
+                    />
+                  )}
                 </div>
-                <span className="admin-chart-date">
-                  {dateLabel(day.date, true)}
-                </span>
               </div>
             ))}
           </div>
+          <SalesAxis days={days} />
         </figure>
         <figure className="admin-chart">
-          <figcaption>Günlük brüt kâr / zarar</figcaption>
+          <figcaption>
+            Günlük brüt kâr / zarar (maliyeti bilinen ürünler)
+          </figcaption>
           <p className="admin-chart-legend">
-            <span className="admin-legend-dot profit" /> Kâr{' '}
-            <span className="admin-legend-dot loss" /> Zarar · çizgi: ₺0
+            <span className="admin-legend-dot profit" /> Kâr
+            <span className="admin-legend-dot loss" /> Zarar · çizgi ₺0
           </p>
-          <div className="admin-profit-chart" aria-hidden="true">
+          <div
+            className="admin-profit-chart"
+            style={columns}
+            aria-hidden="true"
+          >
             {days.map((day) => {
-              const profit = Number(adminCents(day.grossProfit))
+              const profit = Number(adminCents(day.knownGrossProfit))
               return (
                 <div className="admin-chart-day" key={day.date}>
-                  <div className="admin-profit-track">
-                    <span
-                      className={profit < 0 ? 'loss' : 'profit'}
-                      style={{
-                        height: `${(Math.abs(profit) / maxProfit) * 48}%`,
-                        ...(profit < 0 ? { top: '50%' } : { bottom: '50%' }),
-                      }}
-                      title={money(day.grossProfit)}
-                    />
+                  <div
+                    className="admin-profit-track"
+                    title={
+                      `${dateLabel(day.date)} · ` +
+                      (hasKnownCost(day)
+                        ? money(day.knownGrossProfit)
+                        : 'Maliyet bilinmiyor')
+                    }
+                  >
+                    {hasKnownCost(day) && (
+                      <span
+                        className={profit < 0 ? 'loss' : 'profit'}
+                        style={{
+                          height: `${(Math.abs(profit) / maxProfit) * 48}%`,
+                          ...(profit < 0 ? { top: '50%' } : { bottom: '50%' }),
+                        }}
+                      />
+                    )}
                   </div>
-                  <span className="admin-chart-date">
-                    {dateLabel(day.date, true)}
-                  </span>
                 </div>
               )
             })}
           </div>
+          <SalesAxis days={days} />
         </figure>
       </div>
       <details className="admin-chart-details">
-        <summary>Grafik verilerini tablo olarak göster</summary>
+        <summary>Günlük verileri tablo olarak göster</summary>
         <div
           className="admin-table-scroll"
           tabIndex={0}
           role="region"
-          aria-label="Günlük demo satış verileri"
+          aria-label="Günlük test satış verileri"
         >
           <table className="admin-table">
-            <caption>Grafiklerdeki örnek günlük tutarlar</caption>
+            <caption>Ödemesi onaylanan test siparişleri</caption>
             <thead>
               <tr>
                 <th scope="col">Gün</th>
                 <th scope="col">Ciro</th>
-                <th scope="col">Ürün maliyeti</th>
-                <th scope="col">Brüt kâr / zarar</th>
+                <th scope="col">Bilinen ürün maliyeti</th>
+                <th scope="col">Bilinen brüt kâr / zarar</th>
                 <th scope="col">Satılan adet</th>
+                <th scope="col">Maliyeti bilinmeyen adet</th>
               </tr>
             </thead>
             <tbody>
-              {days.map((day) => (
-                <tr key={day.date}>
-                  <th scope="row">{dateLabel(day.date)}</th>
-                  <td>{money(day.revenue)}</td>
-                  <td>{money(day.cost)}</td>
-                  <td
-                    className={
-                      adminCents(day.grossProfit) < 0n
-                        ? 'admin-negative'
-                        : 'admin-positive'
-                    }
-                  >
-                    {money(day.grossProfit)}
-                  </td>
-                  <td>{day.quantity}</td>
-                </tr>
-              ))}
+              {days.map((day) => {
+                const costKnown = hasKnownCost(day)
+                return (
+                  <tr key={day.date}>
+                    <th scope="row">{dateLabel(day.date)}</th>
+                    <td>{money(day.revenue)}</td>
+                    <td>{costKnown ? money(day.knownCost) : 'Bilinmiyor'}</td>
+                    <td
+                      className={
+                        costKnown
+                          ? profitClass(day.knownGrossProfit)
+                          : undefined
+                      }
+                    >
+                      {costKnown ? money(day.knownGrossProfit) : 'Bilinmiyor'}
+                    </td>
+                    <td>{day.soldQuantity}</td>
+                    <td>{day.unknownCostQuantity}</td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>
@@ -361,383 +233,199 @@ function SalesCharts({ days }: { days: DailySale[] }) {
   )
 }
 
-function AdminDashboard({ accountControls }: { accountControls: ReactNode }) {
-  const products = useAdminResource<AdminProduct[]>('/api/admin/products')
-  const report = useAdminResource<DemoReport>('/api/admin/reports/demo')
-  const [notice, setNotice] = useState('')
-  const inventory =
-    products.state.status === 'success' ? products.state.data : []
-  const demo = report.state.status === 'success' ? report.state.data : null
+function ReportResults({ report }: { report: SalesReportData }) {
+  const { period, summary, dailySales } = report
+  const costKnown = hasKnownCost(summary)
 
-  function saved(updated: AdminProduct) {
-    products.setState((current) =>
-      current.status === 'success'
-        ? {
-            status: 'success',
-            data: current.data.map((product) =>
-              product.id === updated.id ? updated : product,
-            ),
-          }
-        : current,
-    )
-    setNotice(`${updated.name} alış fiyatı güncellendi.`)
-  }
+  return (
+    <>
+      <p className="admin-period">
+        {dateLabel(period.from)} – {dateLabel(period.to)} · Türkiye saati
+      </p>
+      {summary.orderCount === 0 ? (
+        <p>Bu dönemde ödemesi onaylanmış test siparişi yok.</p>
+      ) : (
+        <>
+          <div className="admin-kpis">
+            <article>
+              <span>Test cirosu</span>
+              <strong>{money(summary.revenue)}</strong>
+              <small>{summary.orderCount} onaylanmış sipariş</small>
+            </article>
+            <article>
+              <span>Bilinen ürün maliyeti</span>
+              <strong>
+                {costKnown ? money(summary.knownCost) : 'Bilinmiyor'}
+              </strong>
+              <small>Sipariş anındaki ürün maliyetleri</small>
+            </article>
+            <article>
+              <span>Bilinen brüt kâr / zarar</span>
+              <strong
+                className={
+                  costKnown ? profitClass(summary.knownGrossProfit) : undefined
+                }
+              >
+                {costKnown ? money(summary.knownGrossProfit) : 'Bilinmiyor'}
+              </strong>
+              <small>
+                Maliyeti bilinen ürünlerden, işletme giderleri hariç
+              </small>
+            </article>
+            <article>
+              <span>Satılan ürün</span>
+              <strong>{summary.soldQuantity} adet</strong>
+              <small>Son {period.days} gün</small>
+            </article>
+          </div>
+          {summary.unknownCostQuantity > 0 && (
+            <p className="admin-demo-note">
+              {summary.unknownCostQuantity} ürün adedinin sipariş anındaki
+              maliyet kaydı eksik. Bu ürünlerin{' '}
+              {money(summary.unknownCostRevenue)} tutarındaki satışı ciroya
+              dahil. Maliyet ve brüt kâr yalnızca maliyeti bilinen ürünleri
+              kapsar.
+            </p>
+          )}
+          <SalesCharts days={dailySales} />
+        </>
+      )}
+    </>
+  )
+}
 
+function SalesReport() {
+  const [days, setDays] = useState<ReportDays>(30)
+  const [attempt, setAttempt] = useState(0)
+  const [state, setState] = useState<ReportState>({ status: 'loading' })
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void fetch(`/api/admin/reports/sales?days=${days}`, {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+      .then(async (response): Promise<ReportState> => {
+        if (response.status === 401 || response.status === 403)
+          return { status: 'forbidden' }
+        if (!response.ok) return { status: 'error' }
+        return { status: 'ready', data: await response.json() }
+      })
+      .then(
+        (result) => {
+          if (!controller.signal.aborted) setState(result)
+        },
+        () => {
+          if (!controller.signal.aborted) setState({ status: 'error' })
+        },
+      )
+    return () => controller.abort()
+  }, [days, attempt])
+
+  return (
+    <section
+      className="admin-section"
+      id="admin-report"
+      aria-labelledby="admin-report-title"
+    >
+      <div className="admin-section-heading">
+        <div>
+          <p className="admin-eyebrow">SATIŞ RAPORU</p>
+          <h2 id="admin-report-title">
+            Satış ve kârlılık <span className="admin-demo-badge">TEST</span>
+          </h2>
+        </div>
+        <div className="admin-report-controls">
+          <label htmlFor="admin-report-days">Dönem</label>
+          <select
+            id="admin-report-days"
+            value={days}
+            onChange={(event) => {
+              const next = REPORT_DAYS.find(
+                (option) => String(option) === event.target.value,
+              )
+              if (next === undefined || next === days) return
+              setState({ status: 'loading' })
+              setDays(next)
+            }}
+          >
+            {REPORT_DAYS.map((option) => (
+              <option key={option} value={option}>
+                Son {option} gün
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="search-clear"
+            disabled={state.status === 'loading'}
+            onClick={() => {
+              setState({ status: 'loading' })
+              setAttempt((value) => value + 1)
+            }}
+          >
+            {state.status === 'error' ? 'Tekrar dene' : 'Raporu yenile'}
+          </button>
+        </div>
+      </div>
+      <p className="admin-section-note">
+        Veriler Sepetim’deki ödemesi onaylanmış Sandbox ve simülasyon
+        siparişlerinden gelir. Brüt kâr, maliyeti bilinen ürünlerin satış
+        tutarından ürün maliyeti çıkarılarak hesaplanır.
+        Tam iadesi tamamlanan siparişler satış toplamlarından düşülür.
+      </p>
+      {state.status === 'loading' && (
+        <p className="admin-loading" role="status">
+          Rapor yükleniyor…
+        </p>
+      )}
+      {state.status === 'error' && (
+        <p className="account-error" role="alert">
+          Satış raporu yüklenemedi.
+        </p>
+      )}
+      {state.status === 'forbidden' && (
+        <p className="account-error" role="alert">
+          Satış raporunu görmek için yönetici hesabıyla giriş yap.
+        </p>
+      )}
+      {state.status === 'ready' && <ReportResults report={state.data} />}
+    </section>
+  )
+}
+
+function AdminDashboard({
+  accountControls,
+  adminId,
+}: {
+  accountControls: ReactNode
+  adminId: number
+}) {
   return (
     <main className="admin-dashboard">
       <header className="admin-header">
-        <div>
-          <p className="admin-eyebrow">SEPETİM · YÖNETİM</p>
-          <h1>Mağazana genel bakış</h1>
-          <p>Stoklarını takip et, ürün maliyetlerini yönet.</p>
+        <div className="admin-brand-heading">
+          <BrandLogo />
+          <div>
+            <h1>Mağazana genel bakış</h1>
+            <p>Stoklarını takip et, ürün maliyetlerini yönet.</p>
+          </div>
         </div>
         <span className="admin-live-badge">Yönetici paneli</span>
       </header>
       {accountControls}
       <nav className="admin-nav" aria-label="Yönetim bölümleri">
         <a href="#admin-inventory">Ürün ve stok</a>
-        <a href="#admin-report">Satış analizi</a>
-        <a href="#admin-purchases">Geçmiş alımlar</a>
+        <a href="#admin-orders">Siparişler</a>
+        <a href="#admin-categories">Kategoriler</a>
+        <a href="#admin-stock-receipts">Gerçek stok girişleri</a>
+        <a href="#admin-report">Satış raporu</a>
       </nav>
 
-      <section
-        className="admin-section"
-        id="admin-inventory"
-        aria-labelledby="admin-inventory-title"
-      >
-        <div className="admin-section-heading">
-          <div>
-            <p className="admin-eyebrow">CANLI KATALOG</p>
-            <h2 id="admin-inventory-title">Ürün ve stok yönetimi</h2>
-          </div>
-          <button
-            type="button"
-            className="search-clear"
-            onClick={products.retry}
-          >
-            Stokları yenile
-          </button>
-        </div>
-        <p className="admin-section-note">
-          Bu bölüm veritabanındaki gerçek ürünleri gösterir. Alış fiyatları
-          yalnızca yöneticilere açıktır. Boş bırakıp kaydederek belirtilen alış
-          fiyatını kaldırabilirsin.
-        </p>
-        <LoadMessage state={products.state} retry={products.retry} />
-        <p className="admin-save-notice" role="status">
-          {notice}
-        </p>
-        {products.state.status === 'success' && (
-          <>
-            <div className="admin-inventory-stats">
-              <div>
-                <strong>{inventory.length}</strong>
-                <span>Ürün çeşidi</span>
-              </div>
-              <div>
-                <strong>
-                  {inventory.reduce(
-                    (total, product) => total + product.stock,
-                    0,
-                  )}
-                </strong>
-                <span>Toplam stok adedi</span>
-              </div>
-              <div>
-                <strong>
-                  {
-                    inventory.filter(
-                      (product) => product.stock > 0 && product.stock <= 5,
-                    ).length
-                  }
-                </strong>
-                <span>Azalan stok (1–5)</span>
-              </div>
-              <div>
-                <strong>
-                  {inventory.filter((product) => product.stock === 0).length}
-                </strong>
-                <span>Tükenen ürün</span>
-              </div>
-            </div>
-            {inventory.length === 0 ? (
-              <p>Henüz ürün bulunmuyor.</p>
-            ) : (
-              <div
-                className="admin-table-scroll"
-                tabIndex={0}
-                role="region"
-                aria-label="Ürün stok ve fiyat listesi"
-              >
-                <table className="admin-table admin-product-table">
-                  <caption>
-                    Güncel ürünler, stok adetleri ve birim fiyatları
-                  </caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">Ürün</th>
-                      <th scope="col">Stok</th>
-                      <th scope="col">Satış fiyatı</th>
-                      <th scope="col">Alış fiyatı</th>
-                      <th scope="col">Birim brüt kâr</th>
-                      <th scope="col">Durum</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {inventory.map((product) => {
-                      const margin =
-                        product.purchasePrice === null
-                          ? null
-                          : adminCents(product.price) -
-                            adminCents(product.purchasePrice)
-                      return (
-                        <tr key={product.id}>
-                          <th scope="row">
-                            <span className="admin-product-name">
-                              {product.name}
-                            </span>
-                            <span className="admin-product-category">
-                              {product.category.name}
-                            </span>
-                          </th>
-                          <td>
-                            <strong>{product.stock} adet</strong>
-                            <span
-                              className={`admin-stock-tag ${product.stock === 0 ? 'empty' : product.stock <= 5 ? 'low' : 'available'}`}
-                            >
-                              {product.stock === 0
-                                ? 'Tükendi'
-                                : product.stock <= 5
-                                  ? 'Az stok'
-                                  : 'Stokta'}
-                            </span>
-                          </td>
-                          <td>{money(product.price)}</td>
-                          <td>
-                            <PurchasePriceEditor
-                              key={`${product.id}:${product.purchasePrice}`}
-                              product={product}
-                              onSaved={saved}
-                              onDenied={() =>
-                                products.setState({ status: 'forbidden' })
-                              }
-                            />
-                          </td>
-                          <td
-                            className={
-                              margin === null
-                                ? ''
-                                : margin < 0n
-                                  ? 'admin-negative'
-                                  : 'admin-positive'
-                            }
-                          >
-                            {margin === null
-                              ? 'Belirtilmedi'
-                              : adminMoney(margin)}
-                          </td>
-                          <td>
-                            <span
-                              className={`admin-status ${product.isActive ? 'active' : 'inactive'}`}
-                            >
-                              {product.isActive ? 'Aktif' : 'Pasif'}
-                            </span>
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </>
-        )}
-      </section>
-
-      <section
-        className="admin-section admin-demo-section"
-        id="admin-report"
-        aria-labelledby="admin-report-title"
-      >
-        <div className="admin-section-heading">
-          <div>
-            <p className="admin-eyebrow">ÖRNEK RAPORLAR</p>
-            <h2 id="admin-report-title">
-              Satış ve kârlılık <span className="admin-demo-badge">DEMO</span>
-            </h2>
-          </div>
-          <button type="button" className="search-clear" onClick={report.retry}>
-            Raporu yenile
-          </button>
-        </div>
-        <p className="admin-demo-note">
-          Bu rapordaki satışlar ve alımlar örnektir. Örnek hareketler gerçek
-          stokları değiştirmez. Brüt kâr = satış − ürün maliyeti; işletme
-          giderleri dahil değildir.
-        </p>
-        <LoadMessage state={report.state} retry={report.retry} />
-        {demo && (
-          <>
-            <p className="admin-period">
-              {dateLabel(demo.period.from)} – {dateLabel(demo.period.to)}
-            </p>
-            <div className="admin-kpis">
-              <article>
-                <span>Demo ciro</span>
-                <strong>{money(demo.summary.revenue)}</strong>
-                <small>{demo.summary.orderCount} örnek sipariş</small>
-              </article>
-              <article>
-                <span>Demo ürün maliyeti</span>
-                <strong>{money(demo.summary.cost)}</strong>
-                <small>Satılan ürünlerin maliyeti</small>
-              </article>
-              <article>
-                <span>Demo brüt kâr / zarar</span>
-                <strong
-                  className={
-                    adminCents(demo.summary.grossProfit) < 0n
-                      ? 'admin-negative'
-                      : 'admin-positive'
-                  }
-                >
-                  {money(demo.summary.grossProfit)}
-                </strong>
-                <small>İşletme giderleri hariç</small>
-              </article>
-              <article>
-                <span>Demo satılan ürün</span>
-                <strong>{demo.summary.soldQuantity} adet</strong>
-                <small>Son 7 günlük örnek hareket</small>
-              </article>
-            </div>
-            <SalesCharts days={demo.dailySales} />
-            <h3>
-              Son satışlar <span className="admin-demo-badge">DEMO</span>
-            </h3>
-            <div
-              className="admin-table-scroll"
-              tabIndex={0}
-              role="region"
-              aria-label="Örnek son satışlar"
-            >
-              <table className="admin-table">
-                <caption>
-                  Gerçek sipariş kaydı oluşturmayan örnek satışlar
-                </caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Sipariş</th>
-                    <th scope="col">Tarih</th>
-                    <th scope="col">Örnek müşteri</th>
-                    <th scope="col">Ürünler</th>
-                    <th scope="col">Tutar</th>
-                    <th scope="col">Brüt kâr / zarar</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {demo.recentSales.map((sale) => (
-                    <tr key={sale.id}>
-                      <th scope="row">{sale.id}</th>
-                      <td>{dateLabel(sale.date, true)}</td>
-                      <td>{sale.customer}</td>
-                      <td>
-                        {sale.items
-                          .map(
-                            (item) => `${item.quantity} × ${item.productName}`,
-                          )
-                          .join(', ')}
-                      </td>
-                      <td>{money(sale.total)}</td>
-                      <td
-                        className={
-                          adminCents(sale.grossProfit) < 0n
-                            ? 'admin-negative'
-                            : 'admin-positive'
-                        }
-                      >
-                        {money(sale.grossProfit)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
-        )}
-      </section>
-
-      <section
-        className="admin-section admin-demo-section"
-        id="admin-purchases"
-        aria-labelledby="admin-purchases-title"
-      >
-        <div className="admin-section-heading">
-          <div>
-            <p className="admin-eyebrow">TEDARİK GEÇMİŞİ</p>
-            <h2 id="admin-purchases-title">
-              Geçmiş alımlar <span className="admin-demo-badge">DEMO</span>
-            </h2>
-          </div>
-        </div>
-        <p className="admin-section-note">
-          Tedarikçiler ve alım kayıtları örnektir; gerçek fatura veya stok
-          girişi oluşturmaz. Kaydı açarak ürün, adet ve alış fiyatı detaylarını
-          görebilirsin.
-        </p>
-        <LoadMessage state={report.state} retry={report.retry} />
-        {demo && (
-          <div className="admin-purchase-list">
-            {demo.purchases.map((purchase) => (
-              <details className="admin-purchase" key={purchase.id}>
-                <summary>
-                  <span>
-                    <strong>{purchase.supplier}</strong>
-                    <small>
-                      {purchase.id} · {dateLabel(purchase.date)}
-                    </small>
-                  </span>
-                  <span
-                    className={`admin-status ${purchase.status === 'DELIVERED' ? 'active' : 'pending'}`}
-                  >
-                    {purchase.status === 'DELIVERED'
-                      ? 'Teslim alındı'
-                      : 'Bekliyor'}
-                  </span>
-                  <strong>{money(purchase.total)}</strong>
-                </summary>
-                <div className="admin-table-scroll">
-                  <table className="admin-table">
-                    <caption>{purchase.id} örnek alım kalemleri</caption>
-                    <thead>
-                      <tr>
-                        <th scope="col">Ürün</th>
-                        <th scope="col">Adet</th>
-                        <th scope="col">Birim alış fiyatı</th>
-                        <th scope="col">Toplam</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {purchase.items.map((item, index) => (
-                        <tr key={`${purchase.id}:${index}`}>
-                          <th scope="row">{item.productName}</th>
-                          <td>{item.quantity}</td>
-                          <td>{money(item.unitCost)}</td>
-                          <td>
-                            {adminMoney(
-                              adminCents(item.unitCost) * BigInt(item.quantity),
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </details>
-            ))}
-          </div>
-        )}
-      </section>
+      <AdminOrdersPanel />
+      <AdminCatalogManager adminId={adminId} />
+      <SalesReport />
     </main>
   )
 }

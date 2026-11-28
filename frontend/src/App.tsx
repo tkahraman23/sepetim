@@ -1,8 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import './App.css'
-import { formatCents, priceInCents } from './cart.ts'
+import {
+  CART_STORAGE_KEY,
+  formatCents,
+  parseSavedCart,
+  priceInCents,
+} from './cart.ts'
 import AccountPanel from './components/AccountPanel.tsx'
+import BrandLogo from './components/BrandLogo.tsx'
 import AddressPanel from './components/AddressPanel.tsx'
 import AdminDashboard from './components/AdminDashboard.tsx'
 import CartPanel from './components/CartPanel.tsx'
@@ -102,13 +108,16 @@ function Catalog({
       paymentReturnInfo.orderId,
     ),
   )
-  const cart = useCart(userId)
-  const {
-    refreshProducts,
-    refreshProduct,
-    removeUnavailableProduct,
-    consumeOrder,
-  } = cart
+  const [legacyImportBlocked, setLegacyImportBlocked] = useState(
+    Boolean(
+      restoredAttempt.attempt &&
+      restoredAttempt.attempt.body.cartVersion === undefined,
+    ),
+  )
+  const cart = useCart(userId, legacyImportBlocked)
+  const { refresh: refreshCart } = cart
+  const cartReady =
+    cart.status === 'ready' && !cart.pending && cart.version !== null
 
   const handleSelectionChange = useCallback(
     (selection: AddressSelection) => setDelivery(selection),
@@ -120,22 +129,46 @@ function Catalog({
     if (locked) setSelectedProductSlug(null)
   }, [])
   const handleOrderPlaced = useCallback(
-    (_order: Order, snapshot: OrderItemInput[]) => {
-      consumeOrder(snapshot)
+    (order: Order, _snapshot: OrderItemInput[]) => {
+      if (legacyImportBlocked) {
+        try {
+          const key = CART_STORAGE_KEY + ':user:' + userId
+          const raw = localStorage.getItem(key)
+          if (raw !== null) {
+            const orderedBySlug = new Map(
+              order.items.map(({ slug, quantity }) => [slug, quantity]),
+            )
+            const remaining = parseSavedCart(raw).flatMap((item) => {
+              const quantity =
+                item.quantity - (orderedBySlug.get(item.slug) ?? 0)
+              return quantity > 0 ? [{ ...item, quantity }] : []
+            })
+            localStorage.setItem(key, JSON.stringify(remaining))
+          }
+        } catch {
+          // An unavailable browser storage area cannot be migrated.
+        }
+        setLegacyImportBlocked(false)
+      }
+      refreshCart()
       setSelectedProductSlug(null)
       setRetryCount((count) => count + 1)
     },
-    [consumeOrder],
+    [legacyImportBlocked, refreshCart, userId],
   )
 
-  const handlePaymentResolved = useCallback((_order: Order) => {
-    setSelectedProductSlug(null)
-    setRetryCount((count) => count + 1)
-  }, [])
+  const handlePaymentResolved = useCallback(
+    (_order: Order) => {
+      refreshCart()
+      setSelectedProductSlug(null)
+      setRetryCount((count) => count + 1)
+    },
+    [refreshCart],
+  )
 
   const handleProductLoaded = useCallback(
     (product: Product) => {
-      if (!orderLockRef.current) refreshProduct(product)
+      refreshCart()
       setState((current) =>
         current.status === 'success'
           ? {
@@ -147,12 +180,12 @@ function Catalog({
           : current,
       )
     },
-    [refreshProduct],
+    [refreshCart],
   )
 
   const handleProductUnavailable = useCallback(
     (slug: string) => {
-      if (!orderLockRef.current) removeUnavailableProduct(slug)
+      refreshCart()
       setState((current) =>
         current.status === 'success'
           ? {
@@ -162,7 +195,7 @@ function Catalog({
           : current,
       )
     },
-    [removeUnavailableProduct],
+    [refreshCart],
   )
 
   useEffect(() => {
@@ -189,7 +222,6 @@ function Catalog({
         const products: Product[] = await response.json()
 
         if (!controller.signal.aborted) {
-          if (!orderLockRef.current) refreshProducts(products)
           setState({ status: 'success', products })
         }
       } catch {
@@ -199,13 +231,15 @@ function Catalog({
 
     void loadProducts()
     return () => controller.abort()
-  }, [retryCount, selectedCategoryId, searchTerm, refreshProducts])
+  }, [retryCount, selectedCategoryId, searchTerm])
 
   return (
     <main className="catalog">
       <header className="catalog-header">
         <div>
-          <h1>Sepetim</h1>
+          <h1>
+            <BrandLogo />
+          </h1>
           <p>Market ürünleri</p>
         </div>
         <a className="cart-link" href="#cart-title">
@@ -334,6 +368,8 @@ function Catalog({
           totalCents={cart.totalCents}
           storageUnavailable={cart.storageUnavailable}
           stockAdjusted={cart.stockAdjusted}
+          syncPending={cart.pending}
+          syncMessage={cart.message}
           locked={orderLocked}
           onChangeQuantity={(productId, change) => {
             if (!orderLockRef.current) cart.changeQuantity(productId, change)
@@ -345,7 +381,7 @@ function Catalog({
           onCheckout={() => checkoutControls.current?.openFromCart()}
           checkoutDisabled={
             !orderLocked &&
-            (cart.status !== 'ready' ||
+            (!cartReady ||
               cart.items.length === 0 ||
               delivery.status !== 'ready' ||
               !delivery.address)
@@ -353,8 +389,8 @@ function Catalog({
           checkoutHint={
             orderLocked
               ? 'Bekleyen işleminin sonucunu ödeme ekranından kontrol et.'
-              : cart.status !== 'ready'
-                ? 'Önce sepetin yüklenmeli.'
+              : !cartReady
+                ? 'Sepet eşitlenince ödemeye geçebilirsin.'
                 : cart.items.length === 0
                   ? 'Devam etmek için sepete ürün ekle.'
                   : delivery.status !== 'ready' || !delivery.address
@@ -375,11 +411,16 @@ function Catalog({
         onDialogOpenChange={setPaymentDialogOpen}
         controlRef={checkoutControls}
         items={cart.items}
-        cartReady={cart.status === 'ready'}
+        cartReady={cartReady}
+        cartVersion={cart.version}
         selection={delivery}
         onLockChange={handleOrderLock}
         onPlaced={handleOrderPlaced}
-        onRejected={() => setRetryCount((count) => count + 1)}
+        onRejected={() => {
+          setLegacyImportBlocked(false)
+          refreshCart()
+          setRetryCount((count) => count + 1)
+        }}
         onPaymentResolved={handlePaymentResolved}
       />
 
@@ -408,7 +449,11 @@ function App() {
     <AccountPanel>
       {(accountControls, user) =>
         user.role === 'ADMIN' ? (
-          <AdminDashboard key={user.id} accountControls={accountControls} />
+          <AdminDashboard
+            key={user.id}
+            adminId={user.id}
+            accountControls={accountControls}
+          />
         ) : (
           <Catalog
             key={user.id}

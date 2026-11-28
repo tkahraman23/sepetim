@@ -10,6 +10,7 @@ export function configureApplication(app: INestApplication): void {
       path.startsWith('/admin') ||
       path.startsWith('/addresses') ||
       path.startsWith('/orders') ||
+      path.startsWith('/cart') ||
       path.startsWith('/payments')
     ) {
       response.setHeader('Cache-Control', 'no-store');

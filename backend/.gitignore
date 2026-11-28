@@ -14,3 +14,6 @@ node_modules
 
 # Atomic local sandbox credential setup
 .env.iyzico-write
+
+# Local product media
+/uploads/

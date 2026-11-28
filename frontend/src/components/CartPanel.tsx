@@ -9,6 +9,8 @@ type Props = {
   totalCents: bigint
   storageUnavailable: boolean
   stockAdjusted: boolean
+  syncPending: boolean
+  syncMessage: string | null
   locked?: boolean
   onChangeQuantity: (productId: number, change: -1 | 1) => void
   onRemove: (productId: number) => void
@@ -25,6 +27,8 @@ function CartPanel({
   totalCents,
   storageUnavailable,
   stockAdjusted,
+  syncPending,
+  syncMessage,
   locked = false,
   onChangeQuantity,
   onRemove,
@@ -44,7 +48,7 @@ function CartPanel({
 
       {status === 'error' && (
         <div role="alert">
-          <p>Sepetin yüklenemedi. Lütfen tekrar dene.</p>
+          <p>{syncMessage || 'Sepetin yüklenemedi. Lütfen tekrar dene.'}</p>
           <button type="button" className="detail-button" onClick={onRetry}>
             Tekrar dene
           </button>
@@ -53,6 +57,20 @@ function CartPanel({
 
       {status === 'ready' && (
         <>
+          {syncMessage ? (
+            <div role="alert">
+              <p className="cart-note">{syncMessage}</p>
+              <button type="button" className="search-clear" onClick={onRetry}>
+                Sepeti yeniden eşitle
+              </button>
+            </div>
+          ) : (
+            syncPending && (
+              <p className="cart-note" role="status">
+                Sepet eşitleniyor…
+              </p>
+            )
+          )}
           {stockAdjusted && (
             <p className="cart-note" role="status">
               Sepetindeki adetler ve ürünler güncel stok durumuna göre
@@ -70,7 +88,10 @@ function CartPanel({
                 <li className="cart-item" key={product.id}>
                   <h3>{product.name}</h3>
                   <p className="cart-note">
-                    Birim fiyat: {formatCents(priceInCents(product.price))}
+                    Birim fiyat:{' '}
+                    <span className="price-amount">
+                      {formatCents(priceInCents(product.price))}
+                    </span>
                   </p>
                   <p className="cart-line-total">
                     {formatCents(
@@ -136,8 +157,8 @@ function CartPanel({
 
       {storageUnavailable && (
         <p className="cart-note" role="alert">
-          Sepetin kaydedilirken bir sorun oluştu. Sayfa yenilenirse son
-          değişikliklerin korunamayabilir.
+          Bu sekmenin yerel saklama alanına erişilemedi. Henüz eşitlenmeyen
+          değişiklikler sayfa yenilenirse kaybolabilir.
         </p>
       )}
     </aside>

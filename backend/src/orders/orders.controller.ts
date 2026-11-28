@@ -54,14 +54,17 @@ export class OrdersController {
   create(
     @Req() request: AuthenticatedRequest,
     @Headers('idempotency-key') key: unknown,
+    @Headers('x-sepetim-account-id') expected: unknown,
     @Body() body: unknown,
   ) {
     const userId = customerId(request);
-    return this.orders.create(
-      userId,
-      parseIdempotencyKey(key),
-      parseOrderInput(body),
-    );
+    const input = parseOrderInput(body);
+    if (
+      (expected !== undefined || input.cartVersion !== undefined) &&
+      expected !== String(userId)
+    )
+      throw new ForbiddenException('Sipariş için müşteri oturumunu yenile.');
+    return this.orders.create(userId, parseIdempotencyKey(key), input);
   }
   @Post(':id/payment-simulation')
   @HttpCode(200)

@@ -1,184 +1,94 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import {
-  addCartItem,
-  CART_STORAGE_KEY,
-  changeCartQuantity,
-  parseSavedCart,
-  priceInCents,
-  refreshCartProducts,
-} from '../cart.ts'
-import type { CartItem, CartProduct } from '../cart.ts'
-import { consumeOrderedItems } from '../orders.ts'
-import type { OrderItemInput } from '../orders.ts'
+import { priceInCents } from '../cart.ts'
+import type { CartProduct } from '../cart.ts'
+import { createCartSync, initialCartView } from '../cart-sync.ts'
 
-export type CartStatus = 'loading' | 'ready' | 'error'
+export type { CartStatus } from '../cart-sync.ts'
 
-function useCart(userId: number) {
-  const storageKey = `${CART_STORAGE_KEY}:user:${userId}`
-  const [items, setItems] = useState<CartItem[]>([])
-  const [status, setStatus] = useState<CartStatus>('loading')
-  const [retryCount, setRetryCount] = useState(0)
-  const [storageUnavailable, setStorageUnavailable] = useState(false)
-  const [stockAdjusted, setStockAdjusted] = useState(false)
-  const itemsRef = useRef<CartItem[]>([])
+const POLL_INTERVAL = 20_000
 
-  // Art arda gelen işlemler React renderını beklemeden aynı sepeti günceller.
-  const updateItems = useCallback(
-    (update: (current: CartItem[]) => CartItem[]) => {
-      const next = update(itemsRef.current)
-      if (next === itemsRef.current) return
-
-      itemsRef.current = next
-      setItems(next)
-
-      try {
-        const saved = next.map(({ product, quantity }) => ({
-          slug: product.slug,
-          quantity,
-        }))
-        localStorage.setItem(storageKey, JSON.stringify(saved))
-        setStorageUnavailable(false)
-      } catch {
-        setStorageUnavailable(true)
-      }
-    },
-    [storageKey],
-  )
+function useCart(userId: number, deferLegacyImport = false) {
+  const [view, setView] = useState(() => initialCartView(userId))
+  const syncRef = useRef<ReturnType<typeof createCartSync> | null>(null)
+  const current = view.userId === userId ? view : initialCartView(userId)
 
   useEffect(() => {
-    const controller = new AbortController()
+    const sync = createCartSync({
+      userId,
+      publish: setView,
+      fetcher: fetch,
+      legacyStorage: {
+        getItem: (key) => localStorage.getItem(key),
+        removeItem: (key) => localStorage.removeItem(key),
+      },
+      operationStorage: {
+        getItem: (key) => sessionStorage.getItem(key),
+        setItem: (key, value) => sessionStorage.setItem(key, value),
+        removeItem: (key) => sessionStorage.removeItem(key),
+      },
+      operationId: () => crypto.randomUUID(),
+    })
+    syncRef.current = sync
 
-    async function restoreCart() {
-      setStatus('loading')
-
-      let raw: string | null = null
-      try {
-        raw = localStorage.getItem(storageKey)
-      } catch {
-        setStorageUnavailable(true)
-      }
-
-      const savedItems = parseSavedCart(raw)
-
-      try {
-        const restored = await Promise.all(
-          savedItems.map(async (saved) => {
-            const response = await fetch(
-              `/api/products/${encodeURIComponent(saved.slug)}`,
-              { signal: controller.signal },
-            )
-
-            if (response.status === 404) return null
-            if (!response.ok) throw new Error('Sepet yüklenemedi.')
-
-            const product: CartProduct = await response.json()
-            const quantity = Math.min(saved.quantity, product.stock)
-            return quantity > 0 ? { product, quantity } : null
-          }),
-        )
-
-        if (controller.signal.aborted) return
-
-        const nextItems = restored.filter((item) => item !== null)
-        setStockAdjusted(
-          nextItems.length !== savedItems.length ||
-            restored.some(
-              (item, index) =>
-                item !== null && item.quantity !== savedItems[index].quantity,
-            ),
-        )
-        updateItems(() => nextItems)
-        setStatus('ready')
-      } catch {
-        if (!controller.signal.aborted) setStatus('error')
-      }
+    function refreshWhileVisible() {
+      if (document.visibilityState === 'visible') sync.refresh()
     }
 
-    void restoreCart()
-    return () => controller.abort()
-  }, [retryCount, storageKey, updateItems])
+    const timer = window.setInterval(refreshWhileVisible, POLL_INTERVAL)
+    window.addEventListener('focus', refreshWhileVisible)
+    window.addEventListener('online', refreshWhileVisible)
+    document.addEventListener('visibilitychange', refreshWhileVisible)
 
-  const addProduct = useCallback(
-    (product: CartProduct) => {
-      if (status !== 'ready') return
-      updateItems((current) => addCartItem(current, product))
-    },
-    [status, updateItems],
-  )
+    return () => {
+      sync.close()
+      if (syncRef.current === sync) syncRef.current = null
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refreshWhileVisible)
+      window.removeEventListener('online', refreshWhileVisible)
+      document.removeEventListener('visibilitychange', refreshWhileVisible)
+    }
+  }, [userId])
 
-  const changeQuantity = useCallback(
-    (productId: number, change: -1 | 1) => {
-      if (status !== 'ready') return
-      updateItems((current) => changeCartQuantity(current, productId, change))
-    },
-    [status, updateItems],
-  )
+  useEffect(() => {
+    const sync = syncRef.current
+    if (sync?.userId === userId) sync.setLegacyImportDeferred(deferLegacyImport)
+  }, [deferLegacyImport, userId])
 
-  const removeProduct = useCallback(
-    (productId: number) => {
-      updateItems((current) =>
-        current.some((item) => item.product.id === productId)
-          ? current.filter((item) => item.product.id !== productId)
-          : current,
-      )
-    },
-    [updateItems],
-  )
+  const refresh = useCallback(() => {
+    const sync = syncRef.current
+    if (sync?.userId === userId) sync.refresh(true)
+  }, [userId])
 
-  const removeUnavailableProduct = useCallback(
-    (slug: string) => {
-      updateItems((current) =>
-        current.some((item) => item.product.slug === slug)
-          ? current.filter((item) => item.product.slug !== slug)
-          : current,
-      )
-    },
-    [updateItems],
-  )
+  const addProduct = useCallback((product: CartProduct) => {
+    const sync = syncRef.current
+    if (sync?.userId === userId) sync.addProduct(product)
+  }, [userId])
 
-  const refreshProducts = useCallback(
-    (products: CartProduct[]) => {
-      updateItems((current) => refreshCartProducts(current, products))
-    },
-    [updateItems],
-  )
+  const changeQuantity = useCallback((productId: number, change: -1 | 1) => {
+    const sync = syncRef.current
+    if (sync?.userId === userId) sync.changeQuantity(productId, change)
+  }, [userId])
 
-  const refreshProduct = useCallback(
-    (product: CartProduct) => {
-      refreshProducts([product])
-    },
-    [refreshProducts],
-  )
+  const removeProduct = useCallback((productId: number) => {
+    const sync = syncRef.current
+    if (sync?.userId === userId) sync.removeProduct(productId)
+  }, [userId])
 
-  const consumeOrder = useCallback(
-    (ordered: OrderItemInput[]) => {
-      updateItems((current) => consumeOrderedItems(current, ordered))
-    },
-    [updateItems],
-  )
-
-  const totalQuantity = items.reduce((total, item) => total + item.quantity, 0)
-  const totalCents = items.reduce(
-    (total, item) =>
-      total + priceInCents(item.product.price) * BigInt(item.quantity),
+  const totalQuantity = current.items.reduce((total, item) => total + item.quantity, 0)
+  const totalCents = current.items.reduce(
+    (total, item) => total + priceInCents(item.product.price) * BigInt(item.quantity),
     0n,
   )
 
   return {
-    items,
-    status,
-    storageUnavailable,
-    stockAdjusted,
+    ...current,
     totalQuantity,
     totalCents,
     addProduct,
     changeQuantity,
     removeProduct,
-    removeUnavailableProduct,
-    refreshProducts,
-    refreshProduct,
-    consumeOrder,
-    retry: () => setRetryCount((count) => count + 1),
+    refresh,
+    retry: refresh,
   }
 }
 

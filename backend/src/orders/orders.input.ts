@@ -8,6 +8,7 @@ const uuid =
 
 export interface OrderInput {
   addressId: number;
+  cartVersion?: string;
   items: Array<{ productId: number; quantity: number }>;
 }
 
@@ -27,8 +28,13 @@ function positiveInteger(value: unknown): value is number {
 export function parseOrderInput(body: unknown): OrderInput {
   if (
     !record(body) ||
-    Object.keys(body).some((key) => !['addressId', 'items'].includes(key)) ||
+    Object.keys(body).some(
+      (key) => !['addressId', 'items', 'cartVersion'].includes(key),
+    ) ||
     !positiveInteger(body.addressId) ||
+    (body.cartVersion !== undefined &&
+      (typeof body.cartVersion !== 'string' ||
+        !/^(?:0|[1-9]\d{0,18})$/u.test(body.cartVersion))) ||
     !Array.isArray(body.items) ||
     body.items.length === 0 ||
     body.items.length > 100
@@ -56,7 +62,13 @@ export function parseOrderInput(body: unknown): OrderInput {
     return { productId: item.productId, quantity: item.quantity };
   });
   items.sort((a, b) => a.productId - b.productId);
-  return { addressId: body.addressId, items };
+  return {
+    addressId: body.addressId,
+    items,
+    ...(body.cartVersion === undefined
+      ? {}
+      : { cartVersion: body.cartVersion }),
+  };
 }
 
 export function parseIdempotencyKey(value: unknown): string {

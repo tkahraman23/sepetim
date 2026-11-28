@@ -17,6 +17,7 @@ type LockedProduct = {
   name: string;
   slug: string;
   price: string;
+  unitCost: string | null;
   stock: number;
   isActive: boolean;
 };
@@ -85,6 +86,36 @@ export class OrdersService {
           return toDto(existing);
         }
 
+        const cart =
+          input.cartVersion === undefined
+            ? null
+            : await tx.cart.findUnique({
+                where: { userId },
+                select: {
+                  version: true,
+                  items: { select: { productId: true, quantity: true } },
+                },
+              });
+        if (
+          input.cartVersion !== undefined &&
+          (!cart || String(cart.version) !== input.cartVersion)
+        )
+          throw new ConflictException(
+            'Sepet başka bir oturumda değişti. Sepeti yenileyip tekrar dene.',
+          );
+        const cartQuantities = new Map(
+          cart?.items.map((item) => [item.productId, item.quantity]),
+        );
+        if (
+          cart &&
+          input.items.some(
+            (item) => (cartQuantities.get(item.productId) ?? 0) < item.quantity,
+          )
+        )
+          throw new ConflictException(
+            'Sipariş ürünleri güncel sepetinle eşleşmiyor.',
+          );
+
         const address = await tx.address.findFirst({
           where: { id: input.addressId, userId },
           select: {
@@ -104,7 +135,7 @@ export class OrdersService {
 
         // Every checkout acquires product locks in the same order to avoid cross-basket deadlocks.
         const products = await tx.$queryRaw<LockedProduct[]>(Prisma.sql`
-        SELECT "id", "name", "slug", "price"::text AS "price", "stock", "is_active" AS "isActive"
+        SELECT "id", "name", "slug", "price"::text AS "price", "purchase_price"::text AS "unitCost", "stock", "is_active" AS "isActive"
         FROM "products"
         WHERE "id" IN (${Prisma.join(input.items.map((item) => item.productId))})
         ORDER BY "id" FOR UPDATE
@@ -129,6 +160,7 @@ export class OrdersService {
             slug: product.slug,
             quantity: item.quantity,
             unitPrice: product.price,
+            unitCost: product.unitCost,
             lineTotal: money(lineTotal),
           };
         });
@@ -149,6 +181,28 @@ export class OrdersService {
             throw new ConflictException(
               'Stok değişti. Sepetini yenileyip tekrar denemelisin.',
             );
+        }
+
+        if (cart) {
+          for (const item of input.items) {
+            const product = byId.get(item.productId)!;
+            const remaining =
+              Math.min(cartQuantities.get(item.productId) ?? 0, product.stock) -
+              item.quantity;
+            const where = {
+              userId_productId: { userId, productId: item.productId },
+            };
+            if (remaining > 0)
+              await tx.cartItem.update({
+                where,
+                data: { quantity: remaining },
+              });
+            else await tx.cartItem.delete({ where });
+          }
+          await tx.cart.update({
+            where: { userId },
+            data: { version: { increment: 1 } },
+          });
         }
 
         const order = await tx.order.create({

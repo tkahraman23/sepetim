@@ -21,6 +21,7 @@ export function createCallbackProxy({ targetPort = 3000 } = {}) {
     { maxHeaderSize: maxBytes },
     (incoming, outgoing) => {
       outgoing.setHeader('Cache-Control', 'no-store');
+      outgoing.setHeader('X-Sepetim-Callback-Proxy', '1');
       outgoing.setHeader('Referrer-Policy', 'no-referrer');
       outgoing.setHeader('X-Content-Type-Options', 'nosniff');
       outgoing.setHeader('Connection', 'close');

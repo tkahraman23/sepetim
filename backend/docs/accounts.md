@@ -6,7 +6,7 @@
 - `auth_sessions`: kullanıcıya bağlı, 7 gün geçerli oturumlar. Rastgele oturum değerinin yalnız SHA-256 hash'i veritabanında tutulur.
 - Bir kullanıcının birden fazla oturumu olabilir. Kullanıcı silinirse oturumları da silinir.
 
-Parola scrypt ile hash'lenir. Her hesap farklı rastgele salt kullanır; düz parola saklanmaz. E-posta trim/NFC/küçük harf ile normalize edilir; parola trim edilmez. Kayıtta parola 15–128 karakter olmalıdır.
+Parola scrypt ile hash'lenir. Her hesap farklı rastgele salt kullanır; düz parola saklanmaz. E-posta trim/NFC/küçük harf ile normalize edilir; parola trim edilmez. Yeni parolalar 8–128 karakter olmalıdır.
 
 ## API
 

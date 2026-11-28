@@ -14,6 +14,7 @@ import {
 @Module({
   imports: [AuthModule, PrismaModule],
   controllers: [OrdersController, IyzicoController, IyzicoCallbackController],
+  exports: [IyzicoCheckoutService],
   providers: [
     OrdersService,
     PaymentsService,

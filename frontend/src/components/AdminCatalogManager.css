@@ -1,0 +1,354 @@
+.ac-actions,
+.ac-row-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ac-row-actions {
+  min-width: 190px;
+}
+.ac-row-actions button {
+  padding: 7px 10px;
+  font-size: 11px;
+}
+.ac-note {
+  color: #777181;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.ac-notice {
+  padding: 12px 15px;
+  border: 1px solid #d1e5d6;
+  border-radius: 9px;
+  background: #f3faf5;
+  color: #275f37;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.ac-filters {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(140px, 0.65fr) minmax(
+      120px,
+      0.45fr
+    );
+  gap: 14px;
+  margin: 20px 0;
+}
+.ac-filters label,
+.ac-form label,
+.ac-receipt-filter {
+  display: grid;
+  gap: 7px;
+  color: #635b71;
+  font-size: 12px;
+  font-weight: 600;
+}
+.ac-filters input,
+.ac-filters select,
+.ac-form input:not([type='checkbox']),
+.ac-form textarea,
+.ac-form select,
+.ac-receipt-filter select {
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid #dcd5e8;
+  border-radius: 8px;
+  background: #fff;
+  color: #30234e;
+  font: inherit;
+  font-weight: 400;
+}
+.ac-filters input {
+  font-size: 13px;
+}
+.ac-editor {
+  margin: 20px 0;
+  padding: 21px;
+  border: 1px solid #dcd1ee;
+  border-radius: 13px;
+  background: #fcfaff;
+}
+.ac-editor-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 15px;
+  margin-bottom: 18px;
+}
+.ac-editor .ac-editor-heading h3 {
+  margin: 0;
+  color: #4f3083;
+  font-size: 18px;
+}
+.ac-form fieldset {
+  display: grid;
+  min-width: 0;
+  gap: 18px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.ac-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 17px;
+}
+.ac-form-wide {
+  grid-column: 1 / -1;
+}
+.ac-form small {
+  color: #8a8196;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.6;
+}
+.ac-form textarea {
+  min-height: 90px;
+  resize: vertical;
+}
+.ac-form input[readonly] {
+  background: #f4f1f9;
+  color: #82758e;
+}
+.ac-form .ac-check {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  align-self: center;
+}
+.ac-check input {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--brand-red);
+}
+.ac-form > fieldset > .detail-button {
+  justify-self: start;
+}
+.ac-form .account-error,
+.ac-list-error {
+  font-size: 13px;
+  line-height: 1.7;
+}
+.ac-list-error {
+  padding: 14px;
+  margin: 14px 0;
+  border-radius: 9px;
+  background: #fff7f5;
+  color: #923c36;
+}
+.ac-list-error p {
+  margin-top: 0;
+}
+.ac-product-table {
+  min-width: 1080px;
+}
+.ac-product-cell {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 190px;
+}
+.ac-product-cell > span:last-child {
+  display: grid;
+  gap: 5px;
+}
+.ac-product-cell small {
+  font-size: 11px;
+  font-weight: 400;
+  color: #8a8196;
+}
+.ac-thumb {
+  width: 48px;
+  height: 48px;
+  flex: 0 0 48px;
+  border: 1px solid #eee9f4;
+  border-radius: 9px;
+  object-fit: contain;
+  background: #faf8fd;
+}
+.ac-no-image {
+  display: grid;
+  place-items: center;
+  color: #a79bb4;
+  font-size: 8px;
+  text-align: center;
+}
+.ac-price-note {
+  display: block;
+  margin-top: 6px;
+  color: #8a8196;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.ac-pending {
+  padding: 17px;
+  margin: 18px 0;
+  border: 1px solid #ecd8ae;
+  border-radius: 11px;
+  background: #fff9ec;
+  color: #755317;
+}
+.ac-pending h3 {
+  margin: 0 0 10px;
+  font-size: 17px;
+}
+.ac-pending p {
+  font-size: 13px;
+  line-height: 1.7;
+}
+.ac-pending small {
+  display: block;
+  margin-top: 12px;
+  font-size: 11px;
+  line-height: 1.7;
+}
+.ac-image-form {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  gap: 24px;
+}
+.ac-image-preview {
+  display: grid;
+  place-items: center;
+  height: 180px;
+  padding: 15px;
+  border: 1px solid #e5dced;
+  border-radius: 12px;
+  background: #fff;
+  color: #8a8196;
+  font-size: 12px;
+}
+.ac-image-preview img {
+  max-width: 100%;
+  max-height: 150px;
+  object-fit: contain;
+}
+.ac-danger {
+  padding: 8px 12px;
+  border: 1px solid #edcfcd;
+  border-radius: 8px;
+  background: #fff;
+  color: #aa3430;
+  font: inherit;
+  cursor: pointer;
+}
+.ac-delete-confirm {
+  margin: 16px 0;
+  padding: 16px;
+  border: 1px solid #edcfcd;
+  border-radius: 10px;
+  background: #fff7f5;
+  color: #923c36;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.ac-receipt-filter {
+  max-width: 320px;
+  margin: 18px 0;
+}
+.ac-receipts {
+  display: grid;
+  gap: 12px;
+}
+.ac-receipt {
+  padding: 17px;
+  border: 1px solid #e7e2f0;
+  border-radius: 11px;
+}
+.ac-receipt summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  cursor: pointer;
+  list-style: none;
+}
+.ac-receipt summary > span {
+  display: grid;
+  gap: 6px;
+}
+.ac-receipt summary small {
+  color: #8a8196;
+  font-size: 11px;
+}
+.ac-receipt summary > strong {
+  color: var(--brand-red);
+  font-size: 16px;
+  white-space: nowrap;
+}
+.ac-receipt summary::after {
+  content: '▾';
+  color: var(--brand-red);
+}
+.ac-receipt[open] summary::after {
+  content: '▴';
+}
+.ac-receipt dl {
+  margin: 18px 0 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.ac-receipt dt {
+  color: #8a8196;
+  font-size: 11px;
+  margin-bottom: 5px;
+}
+.ac-receipt dd {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.ac-record-id {
+  font-family: ui-monospace, monospace;
+  font-size: 10px;
+}
+.ac-editor button:disabled,
+.ac-row-actions button:disabled,
+.ac-actions button:disabled,
+.ac-pending button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.ac-editor input:focus-visible,
+.ac-editor select:focus-visible,
+.ac-editor textarea:focus-visible,
+.ac-filters input:focus-visible,
+.ac-filters select:focus-visible,
+.ac-receipt-filter select:focus-visible,
+.ac-receipt summary:focus-visible {
+  outline: 3px solid var(--brand-red);
+  outline-offset: 3px;
+}
+@media (max-width: 800px) {
+  .ac-filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ac-image-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ac-image-preview {
+    max-width: 240px;
+  }
+}
+@media (max-width: 560px) {
+  .ac-editor {
+    padding: 16px;
+  }
+  .ac-form-grid,
+  .ac-receipt dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ac-form-wide {
+    grid-column: auto;
+  }
+  .ac-receipt summary {
+    flex-wrap: wrap;
+  }
+  .ac-receipt summary > strong {
+    margin-left: auto;
+  }
+}

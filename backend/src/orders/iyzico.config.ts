@@ -9,6 +9,22 @@ export type IyzicoConfig = {
 };
 
 const unavailableMessage = 'iyzico Sandbox yapılandırması eksik veya geçersiz.';
+const developmentAppOrigins = [
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+];
+
+export function allowsIyzicoReturnOrigin(
+  configuredOrigin: string,
+  candidate: string,
+): boolean {
+  return (
+    candidate === configuredOrigin ||
+    (process.env.NODE_ENV !== 'production' &&
+      developmentAppOrigins.includes(configuredOrigin) &&
+      developmentAppOrigins.includes(candidate))
+  );
+}
 
 function unavailable(): never {
   throw new ServiceUnavailableException(unavailableMessage);
@@ -68,9 +84,15 @@ function publicHostname(hostname: string): boolean {
   );
 }
 
+export function readIyzicoCredentials() {
+  return {
+    apiKey: credential('IYZICO_SANDBOX_API_KEY'),
+    secretKey: credential('IYZICO_SANDBOX_SECRET_KEY'),
+  };
+}
+
 export function readIyzicoConfig(): IyzicoConfig {
-  const apiKey = credential('IYZICO_SANDBOX_API_KEY');
-  const secretKey = credential('IYZICO_SANDBOX_SECRET_KEY');
+  const credentials = readIyzicoCredentials();
   const callback = parsedUrl(
     process.env.IYZICO_SANDBOX_CALLBACK_BASE_URL?.trim(),
   );
@@ -79,14 +101,11 @@ export function readIyzicoConfig(): IyzicoConfig {
   const app = parsedUrl(process.env.APP_ORIGIN?.trim());
   const localDevelopment =
     process.env.NODE_ENV !== 'production' &&
-    app.protocol === 'http:' &&
-    ['localhost', '127.0.0.1'].includes(app.hostname) &&
-    app.port === '5173';
+    developmentAppOrigins.includes(app.origin);
   if ((app.protocol !== 'https:' && !localDevelopment) || app.pathname !== '/')
     return unavailable();
   return {
-    apiKey,
-    secretKey,
+    ...credentials,
     callbackBaseUrl: callback.href.replace(/\/+$/u, ''),
     appOrigin: app.origin,
   };
@@ -104,5 +123,29 @@ export function sandboxConfiguration(): {
     };
   } catch {
     return { configured: false, message: unavailableMessage };
+  }
+}
+
+export const unavailableCallbackMessage =
+  'iyzico ödeme dönüş bağlantısı kapalı. Backend klasöründe npm run sandbox:start komutunu çalıştırıp backend’i yeniden başlat.';
+
+export async function isIyzicoCallbackReady(
+  callbackBaseUrl: string,
+): Promise<boolean> {
+  // Only the local Quick Tunnel uses Sepetim's restricted callback proxy.
+  if (!/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/u.test(callbackBaseUrl))
+    return true;
+  try {
+    const response = await fetch(callbackBaseUrl + '/', {
+      redirect: 'error',
+      signal: AbortSignal.timeout(3_000),
+    });
+    await response.body?.cancel();
+    return (
+      response.status === 404 &&
+      response.headers.get('x-sepetim-callback-proxy') === '1'
+    );
+  } catch {
+    return false;
   }
 }

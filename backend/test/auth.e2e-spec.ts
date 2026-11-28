@@ -77,10 +77,12 @@ describe('Authentication (e2e)', () => {
       .send(body);
   }
 
-  it('registers a normalized customer and stores a verifiable password hash', async () => {
+  it('registers a normalized customer with an eight-character password and stores its hash', async () => {
+    const password = 'aB1cD2e!';
     const response = await register({
       ...account,
       email: '  TARIK@EXAMPLE.COM  ',
+      password,
     }).expect(201);
 
     const user = await prisma.user.findUniqueOrThrow({
@@ -94,10 +96,8 @@ describe('Authentication (e2e)', () => {
       role: 'CUSTOMER',
     });
     expect(user.isActive).toBe(true);
-    expect(user.passwordHash).not.toBe(account.password);
-    expect(await verifyPassword(account.password, user.passwordHash)).toBe(
-      true,
-    );
+    expect(user.passwordHash).not.toBe(password);
+    expect(await verifyPassword(password, user.passwordHash)).toBe(true);
   });
 
   it('uses a different password salt for each account', async () => {
@@ -162,7 +162,7 @@ describe('Authentication (e2e)', () => {
     ['a long name', { ...account, name: 'A'.repeat(101) }],
     ['an invalid email', { ...account, email: 'invalid-email' }],
     ['a non-string email', { ...account, email: 42 }],
-    ['a short password', { ...account, password: 'a'.repeat(14) }],
+    ['a short password', { ...account, password: 'a'.repeat(7) }],
     ['a long password', { ...account, password: 'a'.repeat(129) }],
     ['a non-string password', { ...account, password: 123456789012345 }],
     ['an unknown property', { ...account, isActive: true }],

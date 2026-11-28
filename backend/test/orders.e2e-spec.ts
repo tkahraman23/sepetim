@@ -234,6 +234,7 @@ describe('Orders and stock (e2e)', () => {
       currency: 'TRY',
       totalAmount: '189.70',
       payment: null,
+      delivery: null,
       createdAt: expect.any(String),
       deliveryAddress: { id: addressId, ...shipping },
       items: expect.arrayContaining([
@@ -700,5 +701,134 @@ describe('Orders and stock (e2e)', () => {
     } finally {
       await app?.close();
     }
+  });
+  function cart(path = '', accountCookie = cookie, account = userId) {
+    const client = request(app.getHttpServer());
+    return (path ? client.post('/cart/' + path) : client.get('/cart'))
+      .set('Origin', origin)
+      .set('Cookie', accountCookie)
+      .set('X-Sepetim-Account-Id', String(account));
+  }
+
+  it('keeps carts per account and merges concurrent operations from two sessions without duplicating retries', async () => {
+    const secondToken = randomBytes(32).toString('base64url');
+    await prisma.authSession.create({
+      data: {
+        userId,
+        tokenHash: createHash('sha256').update(secondToken).digest('hex'),
+        expiresAt: new Date(Date.now() + 60_000),
+      },
+    });
+    const secondCookie = 'sepetim_session=' + secondToken;
+    const first = { productId: milkId, delta: 1, operationId: randomUUID() };
+    const second = { ...first, operationId: randomUUID() };
+    await Promise.all([
+      cart('changes').send(first).expect(200),
+      cart('changes', secondCookie).send(second).expect(200),
+    ]);
+
+    await cart('changes')
+      .send(first)
+      .expect(200)
+      .expect((reply) =>
+        expect(reply.body).toMatchObject({
+          version: '2',
+          items: [{ quantity: 2 }],
+        }),
+      );
+    await cart('changes')
+      .send({ ...first, delta: -1 })
+      .expect(409);
+    await cart('', secondCookie)
+      .expect(200)
+      .expect('Cache-Control', 'no-store')
+      .expect((reply) =>
+        expect(reply.body).toMatchObject({
+          version: '2',
+          items: [{ product: { id: milkId }, quantity: 2 }],
+        }),
+      );
+    await cart('changes', otherCookie).send(first).expect(403);
+    await cart('', otherCookie, otherUserId)
+      .expect(200)
+      .expect((reply) =>
+        expect(reply.body).toMatchObject({ version: '0', items: [] }),
+      );
+    await cart('', adminCookie).expect(403);
+  });
+
+  it('imports old cart quantities once, with stock bounds', async () => {
+    const slug = (
+      await prisma.product.findUniqueOrThrow({ where: { id: milkId } })
+    ).slug;
+    const currentStock = await stock(milkId);
+    const legacy = { items: [{ slug, quantity: currentStock + 8 }] };
+    await cart('import')
+      .send(legacy)
+      .expect(200)
+      .expect((reply) =>
+        expect(reply.body).toMatchObject({
+          version: '1',
+          items: [{ quantity: currentStock }],
+        }),
+      );
+    await cart('changes')
+      .send({ productId: milkId, operationId: randomUUID(), remove: true })
+      .expect(200);
+    await cart('import')
+      .send(legacy)
+      .expect(200)
+      .expect((reply) =>
+        expect(reply.body).toMatchObject({ version: '2', items: [] }),
+      );
+  });
+
+  it('rejects a stale checkout and consumes the verified server cart only once on replay', async () => {
+    const mutation = () =>
+      cart('changes')
+        .send({ productId: milkId, delta: 1, operationId: randomUUID() })
+        .expect(200);
+    const requestBody = {
+      ...body([{ productId: milkId, quantity: 1 }]),
+      cartVersion: '1',
+    };
+    const initialStock = await stock(milkId);
+    await mutation();
+    await mutation();
+    await createOrder(requestBody)
+      .set('X-Sepetim-Account-Id', String(userId))
+      .expect(409);
+    expect(await stock(milkId)).toBe(initialStock);
+    await cart()
+      .expect(200)
+      .expect((reply) =>
+        expect(reply.body).toMatchObject({
+          version: '2',
+          items: [{ quantity: 2 }],
+        }),
+      );
+
+    const key = randomUUID();
+    const checkoutBody = { ...requestBody, cartVersion: '2' };
+    const created = orderDto(
+      await createOrder(checkoutBody, key)
+        .set('X-Sepetim-Account-Id', String(userId))
+        .expect(201),
+    );
+    const replay = orderDto(
+      await createOrder(checkoutBody, key)
+        .set('X-Sepetim-Account-Id', String(userId))
+        .expect(201),
+    );
+    expect(replay.id).toBe(created.id);
+    expect(await stock(milkId)).toBe(initialStock - 1);
+    await cart()
+      .expect(200)
+      .expect((reply) =>
+        expect(reply.body).toMatchObject({
+          version: '3',
+          items: [{ quantity: 1 }],
+        }),
+      );
   });
 });

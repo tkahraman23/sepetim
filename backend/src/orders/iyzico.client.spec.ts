@@ -320,3 +320,63 @@ it('does not contact the provider when configuration is unavailable', async () =
   ).rejects.toThrow(ServiceUnavailableException);
   expect(fetchMock).not.toHaveBeenCalled();
 });
+
+const expectedRefund = {
+  paymentId: '12345',
+  conversationId,
+  amount: '10.50',
+  currency: 'TRY',
+};
+
+function reportPayment(overrides: Record<string, unknown> = {}) {
+  return {
+    paymentId: 12345,
+    paymentConversationId: conversationId,
+    paidPrice: 10.5,
+    currency: 'TRY',
+    paymentRefundStatus: 'TOTALLY_REFUNDED',
+    ...overrides,
+  };
+}
+
+it('checks the Sandbox report using a signed GET and verifies a full refund', async () => {
+  respond({ status: 'success', payments: [reportPayment()] });
+  expect(await new IyzicoClient().isFullyRefunded(expectedRefund)).toBe(true);
+  const [url, init] = fetchMock.mock.calls[0];
+  const path = '/v2/reporting/payment/details';
+  expect(url).toBe(
+    'https://sandbox-api.iyzipay.com' + path + '?locale=tr&paymentId=12345',
+  );
+  expect(init).toMatchObject({ method: 'GET', redirect: 'error' });
+  expect(init?.body).toBeUndefined();
+  const headers = new Headers(init?.headers);
+  const random = headers.get('x-iyzi-rnd') ?? '';
+  const digest = createHmac('sha256', secretKey)
+    .update(random + path)
+    .digest('hex');
+  const authorization =
+    'apiKey:' + apiKey + '&randomKey:' + random + '&signature:' + digest;
+  expect(headers.get('Authorization')).toBe(
+    'IYZWSv2 ' + Buffer.from(authorization).toString('base64'),
+  );
+});
+
+it('keeps a partial refund unconfirmed', async () => {
+  respond({
+    status: 'success',
+    payments: [reportPayment({ paymentRefundStatus: 'PARTIALLY_REFUNDED' })],
+  });
+  expect(await new IyzicoClient().isFullyRefunded(expectedRefund)).toBe(false);
+});
+
+it.each([
+  { paymentId: 12346 },
+  { paymentConversationId: 'different-checkout' },
+  { currency: 'EUR' },
+  { paidPrice: 10.51 },
+])('rejects a mismatched refund report field %j', async (fields) => {
+  respond({ status: 'success', payments: [reportPayment(fields)] });
+  await expect(
+    new IyzicoClient().isFullyRefunded(expectedRefund),
+  ).rejects.toBeInstanceOf(BadGatewayException);
+});

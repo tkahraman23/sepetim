@@ -9,6 +9,7 @@ import { IyzicoClient } from '../src/orders/iyzico.client.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 
 const origin = 'http://localhost:5173';
+const alternateOrigin = 'http://127.0.0.1:5173';
 const callbackBase = 'https://public-callback.example';
 const environmentKeys = [
   'IYZICO_SANDBOX_API_KEY',
@@ -16,6 +17,8 @@ const environmentKeys = [
   'IYZICO_SANDBOX_CALLBACK_BASE_URL',
   'APP_ORIGIN',
   'ENABLE_PAYMENT_SIMULATION',
+  'DEMO_DELIVERY_PREPARATION_SECONDS',
+  'DEMO_DELIVERY_TRANSIT_SECONDS',
 ] as const;
 const shipping = {
   title: 'Ev',
@@ -33,6 +36,12 @@ type OrderDto = {
   status: 'PENDING_PAYMENT' | 'PAID' | 'PAYMENT_FAILED' | 'CANCELLED';
   currency: 'TRY';
   totalAmount: string;
+  delivery: null | {
+    status: 'PREPARING' | 'OUT_FOR_DELIVERY' | 'DELIVERED';
+    startedAt: string;
+    outForDeliveryAt: string;
+    deliveredAt: string;
+  };
   payment: null | {
     id: string;
     status: 'SUCCEEDED' | 'FAILED';
@@ -99,6 +108,7 @@ describe('Iyzico sandbox checkout with a fake provider (e2e)', () => {
   const provider = {
     initialize: vi.fn(initializeResult),
     retrieve: vi.fn(retrieveResult),
+    isFullyRefunded: vi.fn<() => Promise<boolean>>(),
   };
 
   async function cleanTestData() {
@@ -223,9 +233,12 @@ describe('Iyzico sandbox checkout with a fake provider (e2e)', () => {
     process.env.IYZICO_SANDBOX_CALLBACK_BASE_URL = callbackBase;
     process.env.APP_ORIGIN = origin;
     delete process.env.ENABLE_PAYMENT_SIMULATION;
+    delete process.env.DEMO_DELIVERY_PREPARATION_SECONDS;
+    delete process.env.DEMO_DELIVERY_TRANSIT_SECONDS;
     providerOverrides = {};
     provider.initialize.mockReset().mockImplementation(initializeResult);
     provider.retrieve.mockReset().mockImplementation(retrieveResult);
+    provider.isFullyRefunded.mockReset().mockResolvedValue(false);
     const moduleFixture = await Test.createTestingModule({
       imports: [AppModule],
     })
@@ -581,6 +594,104 @@ describe('Iyzico sandbox checkout with a fake provider (e2e)', () => {
       .expect(completed.order);
   });
 
+  it('advances the saved demo delivery schedule for customers and authorized admins', async () => {
+    process.env.DEMO_DELIVERY_PREPARATION_SECONDS = '30';
+    process.env.DEMO_DELIVERY_TRANSIT_SECONDS = '45';
+    const order = await createOrder();
+    expect(order.delivery).toBeNull();
+    await initialize(order.id).expect(200);
+    const paid = view(await verify(order.id).expect(200)).order;
+    const startedAt = paid.payment!.processedAt;
+    const dispatched = Date.parse(startedAt) + 30_000;
+    const delivered = dispatched + 45_000;
+    const schedule = {
+      startedAt,
+      outForDeliveryAt: new Date(dispatched).toISOString(),
+      deliveredAt: new Date(delivered).toISOString(),
+    };
+    expect(paid.delivery).toEqual({ status: 'PREPARING', ...schedule });
+    const saved = await prisma.payment.findUniqueOrThrow({
+      where: { orderId: order.id },
+    });
+    expect(saved.demoOutForDeliveryAt?.toISOString()).toBe(
+      schedule.outForDeliveryAt,
+    );
+    expect(saved.demoDeliveredAt?.toISOString()).toBe(schedule.deliveredAt);
+
+    // New settings do not move the milestones of a payment that already exists.
+    process.env.DEMO_DELIVERY_PREPARATION_SECONDS = '1';
+    process.env.DEMO_DELIVERY_TRANSIT_SECONDS = '1';
+    await request(app.getHttpServer()).get('/admin/orders').expect(401);
+    await request(app.getHttpServer())
+      .get('/admin/orders')
+      .set('Cookie', cookie)
+      .expect(403);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(dispatched - 1);
+      await request(app.getHttpServer())
+        .get(`/orders/${order.id}`)
+        .set('Cookie', cookie)
+        .expect(200)
+        .expect(paid);
+
+      vi.setSystemTime(dispatched);
+      await request(app.getHttpServer())
+        .get('/admin/orders')
+        .set('Cookie', adminCookie)
+        .expect(200)
+        .expect('Cache-Control', 'no-store')
+        .expect([
+          {
+            ...paid,
+            delivery: { status: 'OUT_FOR_DELIVERY', ...schedule },
+            customer: { id: userId, name: 'Iyzico testi customer-a' },
+          },
+        ]);
+
+      vi.setSystemTime(delivered);
+      await request(app.getHttpServer())
+        .get('/orders')
+        .set('Cookie', cookie)
+        .expect(200)
+        .expect([
+          {
+            ...paid,
+            delivery: { status: 'DELIVERED', ...schedule },
+          },
+        ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('uses the original default milestones for old approved payments without a schedule', async () => {
+    process.env.DEMO_DELIVERY_PREPARATION_SECONDS = '30';
+    process.env.DEMO_DELIVERY_TRANSIT_SECONDS = '45';
+    const order = await createOrder();
+    await initialize(order.id).expect(200);
+    await verify(order.id).expect(200);
+    const started = Date.now() - 21 * 60_000;
+    await prisma.payment.update({
+      where: { orderId: order.id },
+      data: {
+        processedAt: new Date(started),
+        demoOutForDeliveryAt: null,
+        demoDeliveredAt: null,
+      },
+    });
+    const response = await request(app.getHttpServer())
+      .get(`/orders/${order.id}`)
+      .set('Cookie', cookie)
+      .expect(200);
+    expect((response.body as OrderDto).delivery).toEqual({
+      status: 'DELIVERED',
+      startedAt: new Date(started).toISOString(),
+      outForDeliveryAt: new Date(started + 600_000).toISOString(),
+      deliveredAt: new Date(started + 1_200_000).toISOString(),
+    });
+  });
+
   it('restores stock only after a verified bound provider failure and only once', async () => {
     const order = await createOrder();
     await initialize(order.id).expect(200);
@@ -589,6 +700,7 @@ describe('Iyzico sandbox checkout with a fake provider (e2e)', () => {
     expect(completed.status).toBe('COMPLETED');
     expect(completed.order.status).toBe('PAYMENT_FAILED');
     expect(completed.order.payment?.status).toBe('FAILED');
+    expect(completed.order.delivery).toBeNull();
     expect(await stock(milkId)).toBe(5);
     expect(await stock(yogurtId)).toBe(3);
     await verify(order.id).expect(200).expect(completed);
@@ -609,6 +721,7 @@ describe('Iyzico sandbox checkout with a fake provider (e2e)', () => {
       expect(response.status).toBe('READY');
       expect(response.order.status).toBe('PENDING_PAYMENT');
       expect(response.order.payment).toBeNull();
+      expect(response.order.delivery).toBeNull();
       await assertPending(order.id);
     }
     providerOverrides = {};
@@ -674,9 +787,12 @@ describe('Iyzico sandbox checkout with a fake provider (e2e)', () => {
     await assertPending(order.id);
   });
 
-  it('processes a cross-site provider callback without a customer cookie and redirects only to the configured app', async () => {
+  it('returns to the configured app after a cookie-less callback when initialization has no Origin', async () => {
     const order = await createOrder();
-    await initialize(order.id).expect(200);
+    await initialize(order.id)
+      .unset('Origin')
+      .set('Sec-Fetch-Site', 'same-origin')
+      .expect(200);
     const stored = await checkout(order.id);
     await callback(stored.id, stored.token!)
       .expect(303)
@@ -689,6 +805,73 @@ describe('Iyzico sandbox checkout with a fake provider (e2e)', () => {
     expect(await prisma.payment.count()).toBe(1);
     expect(await stock(milkId)).toBe(3);
     expect(await stock(yogurtId)).toBe(2);
+  });
+
+  it('returns a cookie-less provider callback to the loopback origin that started checkout', async () => {
+    const order = await createOrder();
+    await initialize(order.id)
+      .set('Origin', alternateOrigin)
+      .set('Sec-Fetch-Site', 'same-origin')
+      .expect(200);
+    const stored = await checkout(order.id);
+    expect(stored.returnOrigin).toBe(alternateOrigin);
+
+    await callback(stored.id, stored.token!)
+      .expect(303)
+      .expect('Location', `${alternateOrigin}/?paymentOrderId=${order.id}`);
+    expect(provider.retrieve).toHaveBeenCalledWith(stored.token, stored.id);
+    expect(await prisma.payment.count({ where: { orderId: order.id } })).toBe(
+      1,
+    );
+  });
+
+  it('rejects unrelated origins before claiming checkout or contacting the provider', async () => {
+    const order = await createOrder();
+    for (const untrustedOrigin of [
+      'https://untrusted.example',
+      'http://localhost:5174',
+      'http://127.0.0.1:5173/',
+      'null',
+    ]) {
+      await initialize(order.id)
+        .set('Origin', untrustedOrigin)
+        .set('Sec-Fetch-Site', 'same-origin')
+        .expect(403);
+    }
+    expect(
+      await prisma.iyzicoCheckout.count({ where: { orderId: order.id } }),
+    ).toBe(0);
+    expect(provider.initialize).not.toHaveBeenCalled();
+    await assertPending(order.id);
+  });
+
+  it('returns a legacy checkout without a recorded origin to the configured app', async () => {
+    const order = await createOrder();
+    await initialize(order.id).expect(200);
+    const stored = await checkout(order.id);
+    await prisma.iyzicoCheckout.update({
+      where: { id: stored.id },
+      data: { returnOrigin: null },
+    });
+    await callback(stored.id, stored.token!)
+      .expect(303)
+      .expect('Location', `${origin}/?paymentOrderId=${order.id}`);
+  });
+
+  it('rechecks the saved return origin against current configuration before redirecting', async () => {
+    const order = await createOrder();
+    await initialize(order.id)
+      .set('Origin', alternateOrigin)
+      .set('Sec-Fetch-Site', 'same-origin')
+      .expect(200);
+    const stored = await checkout(order.id);
+    expect(stored.returnOrigin).toBe(alternateOrigin);
+    const newOrigin = 'https://storefront.example';
+    process.env.APP_ORIGIN = newOrigin;
+
+    await callback(stored.id, stored.token!)
+      .expect(303)
+      .expect('Location', `${newOrigin}/?paymentOrderId=${order.id}`);
   });
 
   it('returns safely from a valid callback after provider retrieval failure while preserving the pending reservation', async () => {
@@ -792,5 +975,172 @@ describe('Iyzico sandbox checkout with a fake provider (e2e)', () => {
         }
       }
     }
+  });
+  function orderAction(path: string, accountCookie = cookie) {
+    return request(app.getHttpServer())
+      .post(path)
+      .set('Origin', origin)
+      .set('Cookie', accountCookie)
+      .send({});
+  }
+
+  it('cancels an untouched reservation only for its owner and restores stock once', async () => {
+    const order = await createOrder();
+    const path = '/orders/' + order.id + '/cancel';
+    await orderAction(path, otherCookie).expect(404);
+    await assertPending(order.id);
+    const replies = await Promise.all([
+      orderAction(path).expect(200),
+      orderAction(path).expect(200),
+    ]);
+    for (const response of replies)
+      expect(response.body).toMatchObject({
+        status: 'CANCELLED',
+        payment: null,
+      });
+    expect(await stock(milkId)).toBe(5);
+    expect(await stock(yogurtId)).toBe(3);
+    expect(provider.retrieve).not.toHaveBeenCalled();
+  });
+
+  it('cancels a checkout that never exposed a hosted page', async () => {
+    provider.initialize.mockRejectedValueOnce(new BadGatewayException());
+    const order = await createOrder();
+    expect(view(await initialize(order.id).expect(200)).status).toBe('UNKNOWN');
+    const response = await orderAction(
+      '/orders/' + order.id + '/cancel',
+    ).expect(200);
+    expect(response.body).toMatchObject({ status: 'CANCELLED', payment: null });
+    expect(await stock(milkId)).toBe(5);
+    expect(await stock(yogurtId)).toBe(3);
+    expect(provider.retrieve).not.toHaveBeenCalled();
+    await initialize(order.id).expect(409);
+  });
+
+  it('holds expired checkout stock on ambiguity and finds a later approved payment', async () => {
+    const order = await createOrder();
+    await initialize(order.id).expect(200);
+    await prisma.iyzicoCheckout.update({
+      where: { orderId: order.id },
+      data: { expiresAt: new Date(Date.now() - 60_000) },
+    });
+    provider.retrieve.mockRejectedValueOnce(new BadGatewayException());
+    await orderAction('/orders/' + order.id + '/cancel').expect(409);
+    await assertPending(order.id);
+
+    const reconcile = '/admin/orders/' + order.id + '/reconcile';
+    await orderAction(reconcile).expect(403);
+    const resolved = await orderAction(reconcile, adminCookie).expect(200);
+    expect(resolved.body).toMatchObject({ status: 'PAID' });
+    expect(await stock(milkId)).toBe(3);
+    expect(await stock(yogurtId)).toBe(2);
+  });
+
+  it('restores a declined payment reservation once when cancellation and callback race', async () => {
+    const order = await createOrder();
+    await initialize(order.id).expect(200);
+    const stored = await checkout(order.id);
+    providerOverrides = { paymentStatus: 'FAILURE', fraudStatus: -1 };
+    const [cancelled] = await Promise.all([
+      orderAction('/orders/' + order.id + '/cancel').expect(200),
+      callback(stored.id, stored.token!).expect(303),
+    ]);
+    expect(cancelled.body).toMatchObject({ status: 'PAYMENT_FAILED' });
+    expect(await prisma.payment.count({ where: { orderId: order.id } })).toBe(
+      1,
+    );
+    expect(await stock(milkId)).toBe(5);
+    expect(await stock(yogurtId)).toBe(3);
+  });
+
+  it('restocks a full refund once after admin verification and keeps unverified refunds reserved', async () => {
+    const order = await createOrder();
+    const customerPath = '/orders/' + order.id + '/refund';
+    const adminPath = '/admin/orders/' + order.id + '/refund/verify';
+    await orderAction(customerPath).expect(409);
+    await initialize(order.id).expect(200);
+    await verify(order.id).expect(200);
+    const stored = await checkout(order.id);
+    await orderAction(customerPath, otherCookie).expect(404);
+    await orderAction(adminPath, adminCookie).expect(409);
+    await orderAction(adminPath).expect(403);
+
+    const requested = await orderAction(customerPath).expect(200);
+    expect(requested.body).toMatchObject({
+      status: 'PAID',
+      refund: { status: 'REQUESTED', completedAt: null },
+    });
+    await orderAction(customerPath).expect(200).expect(requested.body);
+    await orderAction(adminPath, adminCookie).expect(409);
+    expect(provider.isFullyRefunded).toHaveBeenCalledWith({
+      paymentId: 'sandbox-payment-' + stored.id,
+      conversationId: stored.id,
+      amount: order.totalAmount,
+      currency: 'TRY',
+    });
+    expect(await stock(milkId)).toBe(3);
+    expect(await stock(yogurtId)).toBe(2);
+
+    provider.isFullyRefunded.mockResolvedValue(true);
+    const responses = await Promise.all([
+      orderAction(adminPath, adminCookie).expect(200),
+      orderAction(adminPath, adminCookie).expect(200),
+    ]);
+    for (const response of responses)
+      expect(response.body).toMatchObject({
+        status: 'REFUNDED',
+        refund: { status: 'REFUNDED', completedAt: expect.any(String) },
+        delivery: null,
+      });
+    expect(await stock(milkId)).toBe(5);
+    expect(await stock(yogurtId)).toBe(3);
+    expect(await prisma.payment.count({ where: { orderId: order.id } })).toBe(
+      1,
+    );
+    const report = await request(app.getHttpServer())
+      .get('/admin/reports/sales')
+      .set('Cookie', adminCookie)
+      .expect(200);
+    expect(report.body).toMatchObject({
+      summary: { orderCount: 0, revenue: '0.00' },
+    });
+  });
+  it('blocks a new hosted checkout while the Quick Tunnel is unreachable', async () => {
+    const order = await createOrder();
+    process.env.IYZICO_SANDBOX_CALLBACK_BASE_URL =
+      'https://offline-tunnel.trycloudflare.com';
+    const probe = vi
+      .spyOn(globalThis, 'fetch')
+      .mockRejectedValue(new TypeError('No DNS record'));
+    try {
+      const config = await request(app.getHttpServer())
+        .get('/payments/config')
+        .set('Cookie', cookie)
+        .expect(200);
+      expect(config.body).toMatchObject({ configured: false });
+      await initialize(order.id).expect(503);
+      expect(provider.initialize).not.toHaveBeenCalled();
+      expect(
+        await prisma.iyzicoCheckout.count({ where: { orderId: order.id } }),
+      ).toBe(0);
+    } finally {
+      probe.mockRestore();
+    }
+  });
+
+  it('hides an old hosted form after rotating the callback address but still verifies its payment', async () => {
+    const order = await createOrder();
+    expect(
+      view(await initialize(order.id).expect(200)).paymentPageUrl,
+    ).not.toBeNull();
+    process.env.IYZICO_SANDBOX_CALLBACK_BASE_URL =
+      'https://renewed-callback.example';
+    expect(view(await read(order.id).expect(200))).toMatchObject({
+      status: 'READY',
+      paymentPageUrl: null,
+      message: expect.stringContaining('eski bir dönüş adresine'),
+    });
+    expect(view(await verify(order.id).expect(200)).order.status).toBe('PAID');
+    expect(provider.initialize).toHaveBeenCalledTimes(1);
   });
 });

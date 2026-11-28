@@ -1,3 +1,4 @@
+import { CartModule } from './cart/cart.module.js';
 import { OrdersModule } from './orders/orders.module.js';
 import { AddressesModule } from './addresses/addresses.module.js';
 import { AdminModule } from './admin/admin.module.js';
@@ -18,6 +19,7 @@ import { CategoriesModule } from './categories/categories.module.js';
     AdminModule,
     AddressesModule,
     OrdersModule,
+    CartModule,
   ],
   controllers: [AppController],
   providers: [AppService],

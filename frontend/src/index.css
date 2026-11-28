@@ -1,4 +1,7 @@
 :root {
+  --brand-red: #dc0d1e;
+  --brand-red-hover: #b90a19;
+  --brand-red-tint: #fff0f2;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   color: #202333;
   background: #f5f6fa;

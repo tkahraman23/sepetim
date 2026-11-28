@@ -3,6 +3,7 @@ import type { Ref } from 'react'
 import { formatCents, priceInCents } from '../cart.ts'
 import type { CartItem } from '../cart.ts'
 import {
+  demoDeliveryLabel,
   isTerminalOrder,
   orderPayload,
   orderStatusLabel,
@@ -21,6 +22,7 @@ import type {
   IyzicoCheckout,
   IyzicoConfig,
 } from '../orders.ts'
+import DemoDeliveryProgress from './DemoDeliveryProgress.tsx'
 import './CheckoutPanel.css'
 
 export type CheckoutControls = { openFromCart: () => void }
@@ -33,6 +35,7 @@ type Props = {
   returnOrderId: string | null
   items: CartItem[]
   cartReady: boolean
+  cartVersion: string | null
   selection: AddressSelection
   dialogOpen: boolean
   onDialogOpenChange: (open: boolean) => void
@@ -55,6 +58,7 @@ type ConfigState =
   | { status: 'denied' }
   | { status: 'ready'; config: IyzicoConfig }
 type CheckoutMode = 'INITIALIZE' | 'VERIFY' | 'READ'
+type OrderAction = 'cancel' | 'refund'
 
 async function requestMessage(response: Response): Promise<string> {
   try {
@@ -100,7 +104,10 @@ function OrderSummary({ order }: { order: Order }) {
             <span>
               {item.quantity} × {item.name}
               <small>
-                Birim fiyat: {formatCents(priceInCents(item.unitPrice))}
+                Birim fiyat:{' '}
+                <span className="price-amount">
+                  {formatCents(priceInCents(item.unitPrice))}
+                </span>
               </small>
             </span>
             <strong>{formatCents(priceInCents(item.lineTotal))}</strong>
@@ -125,6 +132,16 @@ function OrderSummary({ order }: { order: Order }) {
 }
 
 function PaymentReceipt({ order }: { order: Order }) {
+  if (order.status === 'REFUNDED') {
+    return (
+      <div className="payment-receipt approved" role="status">
+        <h3>Tam iade tamamlandı</h3>
+        {order.refund?.completedAt && (
+          <p>İade tarihi {orderDate(order.refund.completedAt)}</p>
+        )}
+      </div>
+    )
+  }
   const provider =
     order.payment?.method === 'IYZICO_SANDBOX'
       ? 'iyzico sandbox test ödemesi'
@@ -172,6 +189,7 @@ function CheckoutPanel({
   returnOrderId,
   items,
   cartReady,
+  cartVersion,
   selection,
   dialogOpen,
   onDialogOpenChange,
@@ -225,7 +243,16 @@ function CheckoutPanel({
     Boolean(initialPaymentAttempt || returnOrderId),
   )
   const requestRef = useRef<AbortController | null>(null)
-  const busy = orderPhase === 'submitting' || paymentPhase === 'submitting'
+  const [orderActionBusy, setOrderActionBusy] = useState(false)
+  const [actionFeedback, setActionFeedback] = useState<{
+    orderId: string
+    message: string
+    error: boolean
+  } | null>(null)
+  const busy =
+    orderPhase === 'submitting' ||
+    paymentPhase === 'submitting' ||
+    orderActionBusy
   const providerConfigured =
     config.status === 'ready' && config.config.configured
 
@@ -263,12 +290,15 @@ function CheckoutPanel({
 
   useEffect(() => {
     const controller = new AbortController()
-    void fetch('/api/orders', {
-      credentials: 'same-origin',
-      cache: 'no-store',
-      signal: controller.signal,
-    })
-      .then(async (response) => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+
+    async function loadHistory(background: boolean) {
+      try {
+        const response = await fetch('/api/orders', {
+          credentials: 'same-origin',
+          cache: 'no-store',
+          signal: controller.signal,
+        })
         if (controller.signal.aborted) return
         if (response.status === 401 || response.status === 403) {
           setHistory({ status: 'denied' })
@@ -277,11 +307,21 @@ function CheckoutPanel({
         if (!response.ok) throw new Error('Siparişler yüklenemedi.')
         const orders: Order[] = await response.json()
         if (!controller.signal.aborted) setHistory({ status: 'ready', orders })
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setHistory({ status: 'error' })
-      })
-    return () => controller.abort()
+      } catch {
+        if (!controller.signal.aborted && !background) {
+          setHistory({ status: 'error' })
+        }
+      }
+      if (!controller.signal.aborted) {
+        timer = setTimeout(() => void loadHistory(true), 15_000)
+      }
+    }
+
+    void loadHistory(false)
+    return () => {
+      controller.abort()
+      clearTimeout(timer)
+    }
   }, [historyRetry])
 
   // Dönüş URL'si yalnızca sipariş kimliği taşır; sonucu her zaman sahibine ait API'den doğrularız.
@@ -493,7 +533,7 @@ function CheckoutPanel({
   }
 
   async function sendOrder(attempt: OrderAttempt) {
-    if (requestRef.current || !cartReady) return
+    if (requestRef.current) return
     const controller = new AbortController()
     requestRef.current = controller
     onLockChange(true)
@@ -507,6 +547,7 @@ function CheckoutPanel({
         headers: {
           'Content-Type': 'application/json',
           'Idempotency-Key': attempt.key,
+          'X-Sepetim-Account-Id': String(userId),
         },
         body: JSON.stringify(attempt.body),
         signal: controller.signal,
@@ -565,7 +606,11 @@ function CheckoutPanel({
     try {
       const attempt = {
         key: crypto.randomUUID(),
-        body: orderPayload(items, selection.address.id),
+        body: orderPayload(
+          items,
+          selection.address.id,
+          cartVersion ?? undefined,
+        ),
       }
       try {
         localStorage.setItem(
@@ -639,6 +684,73 @@ function CheckoutPanel({
           'Test ödeme oturumunun sonucu henüz doğrulanmadı. Yeni oturum başlatmadan sonucu kontrol et.',
       )
       syncLock()
+    }
+  }
+
+  async function changeOrder(order: Order, action: OrderAction) {
+    if (requestRef.current) return
+    const question =
+      action === 'cancel'
+        ? 'Ödeme kontrol edilip güvenliyse sipariş iptal edilecek. Devam edilsin mi?'
+        : 'Bu siparişin tamamı için iade talebi gönderilsin mi?'
+    if (!window.confirm(question)) return
+
+    const controller = new AbortController()
+    requestRef.current = controller
+    setOrderActionBusy(true)
+    setActionFeedback(null)
+    const timeout = window.setTimeout(() => controller.abort('timeout'), 25_000)
+    try {
+      const response = await fetch('/api/orders/' + order.id + '/' + action, {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+        signal: controller.signal,
+      })
+      if (!response.ok) throw new Error(await requestMessage(response))
+      const updated: Order = await response.json()
+      if (controller.signal.aborted) return
+
+      const checkoutOrderId =
+        paymentAttemptRef.current?.orderId ?? resumeOrderId ?? activeOrder?.id
+      if (action === 'cancel' && checkoutOrderId === updated.id) {
+        finishCheckout({
+          orderId: updated.id,
+          status: 'COMPLETED',
+          expiresAt: null,
+          message: null,
+          paymentPageUrl: null,
+          order: updated,
+        })
+      } else {
+        if (activeOrder?.id === updated.id) setActiveOrder(updated)
+        if (action === 'cancel') onPaymentResolved(updated)
+        refreshHistory()
+      }
+      setActionFeedback({
+        orderId: updated.id,
+        message:
+          updated.refund?.status === 'REQUESTED'
+            ? 'İade talebi alındı. Durumu Siparişlerim bölümünde takip edebilirsin.'
+            : orderStatusLabel(updated.status),
+        error: false,
+      })
+    } catch (error) {
+      if (controller.signal.reason !== 'unmount')
+        setActionFeedback({
+          orderId: order.id,
+          message:
+            error instanceof Error && !controller.signal.aborted
+              ? error.message
+              : 'İşlemin sonucunu Siparişlerim bölümünden tekrar kontrol et.',
+          error: true,
+        })
+    } finally {
+      window.clearTimeout(timeout)
+      if (requestRef.current === controller) requestRef.current = null
+      if (controller.signal.reason !== 'unmount') setOrderActionBusy(false)
     }
   }
 
@@ -978,6 +1090,14 @@ function CheckoutPanel({
             Siparişleri yenile
           </button>
         </div>
+        {actionFeedback && (
+          <p
+            className={actionFeedback.error ? 'account-error' : 'checkout-note'}
+            role={actionFeedback.error ? 'alert' : 'status'}
+          >
+            {actionFeedback.message}
+          </p>
+        )}
         {(pendingOrder ||
           pendingPayment ||
           orderPhase === 'blocked' ||
@@ -1036,6 +1156,15 @@ function CheckoutPanel({
                   <summary>
                     <span>
                       <strong>{orderStatusLabel(order.status)}</strong>
+                      {order.delivery && (
+                        <small>
+                          Demo teslimat ·{' '}
+                          {demoDeliveryLabel(order.delivery.status)}
+                        </small>
+                      )}
+                      {order.refund?.status === 'REQUESTED' && (
+                        <small>İade talebi alındı</small>
+                      )}
                       <small>{orderDate(order.createdAt)}</small>
                     </span>
                     <strong>
@@ -1043,25 +1172,53 @@ function CheckoutPanel({
                     </strong>
                   </summary>
                   <OrderSummary order={order} />
+                  {order.delivery && (
+                    <DemoDeliveryProgress delivery={order.delivery} />
+                  )}
                   {order.status === 'PENDING_PAYMENT' ? (
-                    <button
-                      type="button"
-                      className="detail-button"
-                      disabled={
-                        busy ||
-                        Boolean(pendingOrder) ||
-                        orderPhase === 'blocked' ||
-                        paymentPhase === 'blocked' ||
-                        Boolean(
-                          pendingPayment && pendingPayment.orderId !== order.id,
-                        )
-                      }
-                      onClick={() => openExisting(order)}
-                    >
-                      Ödemeye devam et
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        className="detail-button"
+                        disabled={
+                          busy ||
+                          Boolean(pendingOrder) ||
+                          orderPhase === 'blocked' ||
+                          paymentPhase === 'blocked' ||
+                          Boolean(
+                            pendingPayment &&
+                            pendingPayment.orderId !== order.id,
+                          )
+                        }
+                        onClick={() => openExisting(order)}
+                      >
+                        Ödemeye devam et
+                      </button>
+                      <button
+                        type="button"
+                        className="search-clear"
+                        disabled={
+                          busy ||
+                          Boolean(pendingOrder) ||
+                          orderPhase === 'blocked'
+                        }
+                        onClick={() => void changeOrder(order, 'cancel')}
+                      >
+                        Siparişi iptal et
+                      </button>
+                    </>
                   ) : (
                     <PaymentReceipt order={order} />
+                  )}
+                  {order.status === 'PAID' && !order.refund && (
+                    <button
+                      type="button"
+                      className="search-clear"
+                      disabled={busy}
+                      onClick={() => void changeOrder(order, 'refund')}
+                    >
+                      Tam iade iste
+                    </button>
                   )}
                 </details>
               ))}
@@ -1105,8 +1262,8 @@ function CheckoutPanel({
           <div className="payment-setup-notice" role="status">
             <h3>İyzico sandbox kurulumu tamamlanmamış</h3>
             <p>
-              Test ödeme hizmeti henüz kullanıma hazır değil. Kurulum
-              tamamlanana kadar yeni sipariş hazırlanmaz.
+              {config.config.message ||
+                'Test ödeme hizmeti henüz kullanıma hazır değil.'}
             </p>
             <button
               type="button"
@@ -1185,25 +1342,29 @@ function CheckoutPanel({
             <button
               type="button"
               className="detail-button"
-              disabled={!cartReady || busy}
+              disabled={busy}
               onClick={() => {
                 const attempt = orderAttemptRef.current
-                if (attempt && cartReady) void sendOrder(attempt)
+                if (attempt) void sendOrder(attempt)
               }}
             >
               Kaydedilmiş siparişi kontrol et
             </button>
-            {!cartReady && (
-              <p className="checkout-note">
-                Önce sepet yüklenmeli. Yüklenemediyse bu ekranı kapatıp sepet
-                bölümündeki “Tekrar dene” düğmesini kullan.
-              </p>
-            )}
           </div>
         )}
         {displayedOrder ? (
           <>
             <OrderSummary order={displayedOrder} />
+            {actionFeedback?.orderId === displayedOrder.id && (
+              <p
+                className={
+                  actionFeedback.error ? 'account-error' : 'checkout-note'
+                }
+                role={actionFeedback.error ? 'alert' : 'status'}
+              >
+                {actionFeedback.message}
+              </p>
+            )}
             {isTerminalOrder(displayedOrder) ? (
               <PaymentReceipt order={displayedOrder} />
             ) : (
@@ -1246,9 +1407,19 @@ function CheckoutPanel({
                     iyzico test sayfasına git
                   </button>
                 )}
+                <button
+                  type="button"
+                  className="search-clear"
+                  disabled={
+                    busy || Boolean(pendingOrder) || orderPhase === 'blocked'
+                  }
+                  onClick={() => void changeOrder(displayedOrder, 'cancel')}
+                >
+                  Siparişi iptal et
+                </button>
                 <p className="checkout-note">
-                  Ekranı kapatırsan siparişin ödeme bekliyor olarak kalır.
-                  Siparişlerim bölümünden aynı siparişe devam edebilirsin.
+                  Ödeme sonucu belirsizse sipariş açık kalır. Sonucu
+                  Siparişlerim bölümünden tekrar kontrol edebilirsin.
                 </p>
               </div>
             )}

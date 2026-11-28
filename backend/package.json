@@ -21,6 +21,7 @@
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts",
     "create:admin": "npm run build && bash scripts/create-admin.sh",
     "setup:iyzico-sandbox": "node scripts/setup-iyzico-sandbox.mjs",
+    "sandbox:start": "node scripts/start-iyzico-sandbox.mjs",
     "sandbox:callback-proxy": "node scripts/iyzico-callback-proxy.mjs",
     "test:callback-proxy": "node --test scripts/iyzico-callback-proxy.test.mjs",
     "sandbox:stop": "node scripts/stop-iyzico-sandbox.mjs"
@@ -35,7 +36,8 @@
     "dotenv": "^18.0.8",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
-    "rxjs": "^7.8.1"
+    "rxjs": "^7.8.1",
+    "sharp": "0.35.5"
   },
   "devDependencies": {
     "@nestjs/cli": "^12.0.0",

@@ -10,11 +10,22 @@
   gap: 24px;
   margin-bottom: 28px;
 }
+.admin-brand-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+}
+
+.admin-brand-heading .brand-logo {
+  width: clamp(138px, 16vw, 174px);
+}
+
 .admin-header h1 {
   margin: 7px 0 10px;
   font-size: clamp(26px, 3.5vw, 38px);
   letter-spacing: -1px;
-  color: #30234e;
+  color: var(--brand-red);
 }
 .admin-header p:last-child {
   margin: 0;
@@ -25,16 +36,16 @@
   font-size: 11px;
   font-weight: 800;
   letter-spacing: 1.7px;
-  color: #7655a7;
+  color: var(--brand-red);
 }
 .admin-live-badge {
   padding: 8px 13px;
   white-space: nowrap;
-  background: #ede7f8;
-  border: 1px solid #d9cdec;
+  background: var(--brand-red-tint);
+  border: 1px solid #f3c3c8;
   border-radius: 999px;
   font-size: 13px;
-  color: #6035b5;
+  color: var(--brand-red);
 }
 .admin-nav {
   display: flex;
@@ -44,15 +55,15 @@
 }
 .admin-nav a {
   padding: 10px 17px;
-  color: #6035b5;
+  color: var(--brand-red);
   font-weight: 600;
   text-decoration: none;
-  border: 1px solid #ded6eb;
+  border: 1px solid var(--brand-red);
   border-radius: 9px;
   background: white;
 }
 .admin-nav a:hover {
-  background: #ede7f8;
+  background: var(--brand-red-tint);
 }
 .admin-section {
   margin-top: 24px;
@@ -115,17 +126,17 @@
 .admin-inventory-stats div {
   display: grid;
   gap: 7px;
-  background: #f7f6fb;
+  background: var(--brand-red-tint);
   padding: 16px 18px;
   border-radius: 10px;
 }
 .admin-inventory-stats strong {
   font-size: 25px;
-  color: #4f3083;
+  color: var(--brand-red);
 }
 .admin-inventory-stats span {
   font-size: 12px;
-  color: #62687a;
+  color: var(--brand-red);
 }
 .admin-table-scroll {
   overflow-x: auto;
@@ -344,8 +355,14 @@
 .admin-sales-chart,
 .admin-profit-chart {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 10px;
+  gap: 8px;
+}
+.admin-chart-grid-wide {
+  grid-template-columns: minmax(0, 1fr);
+}
+.admin-chart-grid-wide .admin-sales-chart,
+.admin-chart-grid-wide .admin-profit-chart {
+  gap: 1px;
 }
 .admin-chart-day {
   min-width: 0;
@@ -355,7 +372,7 @@
   display: flex;
   justify-content: center;
   align-items: flex-end;
-  gap: 4px;
+  gap: 1px;
   border-bottom: 1px solid #e4dfec;
   background: repeating-linear-gradient(
     to top,
@@ -370,13 +387,31 @@
   max-width: 20px;
   border-radius: 4px 4px 0 0;
 }
-.admin-chart-date {
-  display: block;
-  text-align: center;
-  color: #8a8196;
+.admin-chart-axis {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
   margin-top: 10px;
-  font-size: 10px;
-  white-space: nowrap;
+  color: #736a80;
+  font-size: 11px;
+}
+.admin-report-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.admin-report-controls label {
+  color: #62687a;
+  font-size: 13px;
+}
+.admin-report-controls select {
+  color: #30234e;
+  background: white;
+  border: 1px solid #ded6eb;
+  border-radius: 8px;
+  padding: 8px;
+  font: inherit;
 }
 .admin-profit-track {
   position: relative;
@@ -392,8 +427,8 @@
 .admin-profit-track::after {
   content: '';
   position: absolute;
-  left: -5px;
-  right: -5px;
+  left: 0;
+  right: 0;
   top: 50%;
   border-top: 1px solid #a69ab9;
 }
@@ -410,57 +445,17 @@
 }
 .admin-chart-details summary {
   font-size: 12px;
-  color: #6035b5;
+  color: var(--brand-red);
   cursor: pointer;
   padding: 10px 0;
-}
-.admin-purchase-list {
-  display: grid;
-  gap: 12px;
-}
-.admin-purchase {
-  border: 1px solid #e7e2f0;
-  border-radius: 11px;
-  overflow: hidden;
-}
-.admin-purchase > summary {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto 130px;
-  align-items: center;
-  gap: 16px;
-  padding: 18px;
-  cursor: pointer;
-  list-style: none;
-}
-.admin-purchase > summary::after {
-  content: 'Detayları göster ▾';
-  grid-column: 1 / -1;
-  font-size: 11px;
-  color: #7655a7;
-}
-.admin-purchase[open] > summary::after {
-  content: 'Detayları gizle ▴';
-}
-.admin-purchase summary > span:first-child {
-  display: grid;
-  gap: 6px;
-}
-.admin-purchase summary small {
-  font-size: 11px;
-  color: #8a8196;
-}
-.admin-purchase summary > strong {
-  text-align: right;
-}
-.admin-purchase .admin-table-scroll {
-  margin: 0 18px 18px;
 }
 .admin-dashboard a:focus-visible,
 .admin-dashboard button:focus-visible,
 .admin-dashboard input:focus-visible,
+.admin-dashboard select:focus-visible,
 .admin-dashboard summary:focus-visible,
 .admin-table-scroll:focus-visible {
-  outline: 3px solid #5c3d91;
+  outline: 3px solid var(--brand-red);
   outline-offset: 3px;
 }
 .admin-dashboard button:disabled,
@@ -490,14 +485,6 @@
   .admin-inventory-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .admin-purchase > summary {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 12px;
-  }
-  .admin-purchase summary > strong {
-    grid-column: 1 / -1;
-    text-align: left;
-  }
 }
 @media (max-width: 420px) {
   .admin-kpis {
@@ -505,13 +492,6 @@
   }
   .admin-chart {
     padding: 14px 10px;
-  }
-  .admin-sales-chart,
-  .admin-profit-chart {
-    gap: 5px;
-  }
-  .admin-chart-date {
-    font-size: 9px;
   }
   .admin-section h2 {
     font-size: 19px;

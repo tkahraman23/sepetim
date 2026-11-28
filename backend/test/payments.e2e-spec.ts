@@ -45,6 +45,7 @@ type OrderDto = {
     lineTotal: string;
   }[];
   payment: PaymentSummary | null;
+  delivery: null;
 };
 
 function orderDto(response: { body: unknown }): OrderDto {
@@ -244,6 +245,7 @@ describe('Payment simulation and stock release (e2e)', () => {
   it('shows no payment for a newly created pending order', async () => {
     const order = await createOrder();
     expect(order.payment).toBeNull();
+    expect(order.delivery).toBeNull();
     expect(order.status).toBe('PENDING_PAYMENT');
     await request(app.getHttpServer())
       .get(`/orders/${order.id}`)
@@ -260,6 +262,7 @@ describe('Payment simulation and stock release (e2e)', () => {
     expect(paid).toEqual({
       ...order,
       status: 'PAID',
+      delivery: null,
       payment: {
         id: expect.stringMatching(uuidV4),
         status: 'SUCCEEDED',
@@ -336,6 +339,7 @@ describe('Payment simulation and stock release (e2e)', () => {
     expect(failed).toEqual({
       ...order,
       status: 'PAYMENT_FAILED',
+      delivery: null,
       payment: {
         id: expect.stringMatching(uuidV4),
         status: 'FAILED',
